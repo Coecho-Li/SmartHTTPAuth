@@ -164,6 +164,11 @@ class MysqlStatement final : public Statement {
         if (!executed_) {
             execute();
         }
+        // Statements without a result set (INSERT/UPDATE/DELETE/DDL) report
+        // CR_COMMANDS_OUT_OF_SYNC when fetched on MariaDB, so do not try.
+        if (field_is_integer_.empty()) {
+            return false;
+        }
 
         const int result = mysql_stmt_fetch(statement_);
         if (result == MYSQL_NO_DATA) {

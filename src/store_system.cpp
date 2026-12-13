@@ -226,7 +226,7 @@ std::size_t SystemStore::revoke_user_sessions(std::string_view user_id,
 
 std::size_t SystemStore::delete_expired_sessions(std::int64_t now) {
     std::lock_guard lock(mutex_);
-    auto statement = database_->prepare("DELETE FROM sessions WHERE absolute_exp < ?");
+    auto statement = database_->prepare("DELETE FROM sessions WHERE absolute_exp <= ?");
     statement->bind(1, now);
     statement->step();
     return static_cast<std::size_t>(database_->changes());
