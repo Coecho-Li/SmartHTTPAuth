@@ -317,8 +317,10 @@ void send(const config::Smtp& settings, const Message& message,
     ioc.run_for(timeout);
     if (!connected) {
         socket.close();
+        const std::string reason =
+            connect_error ? connect_error.message() : std::string("timed out");
         throw std::runtime_error("smtp connect to " + settings.host + ":" + port + " failed: " +
-                                 connect_error.message());
+                                 reason);
     }
     set_io_timeout(socket, timeout);
 

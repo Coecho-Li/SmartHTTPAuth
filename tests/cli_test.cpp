@@ -85,6 +85,21 @@ int main() {
         check(options.config == "/tmp/e.toml", "config after subcommand");
     }
 
+    {
+        const auto options = parse_args(
+            {"user", "email", "-n", "corp", "-u", "alice", "--email", "a@example.com"});
+        check(options.subcommand == "email", "user email subcommand");
+        check(options.email == "a@example.com", "--email value");
+        check(!options.email_unverified, "mailbox verified by default");
+    }
+
+    {
+        const auto options = parse_args(
+            {"user", "email", "-u", "alice", "--email=a@example.com", "--unverified"});
+        check(options.email == "a@example.com", "--email= value");
+        check(options.email_unverified, "--unverified flag");
+    }
+
     check_throws([] { parse_args({"--nope"}); }, "unknown option throws");
     check_throws([] { parse_args({"--config"}); }, "missing config value throws");
     check_throws([] { parse_args({"nonsense"}); }, "unknown command throws");

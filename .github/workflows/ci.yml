@@ -83,6 +83,7 @@ jobs:
             build/sha_secret_box_test
             build/sha_mfa_test
             build/sha_ticket_test
+            build/sha_smtp_test
             build/sha_runtime_test
             build/sha_admin_test
             build/sha_oauth_test

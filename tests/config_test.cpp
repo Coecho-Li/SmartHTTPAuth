@@ -663,6 +663,120 @@ void test_parse_error_location() {
 
 }  // namespace
 
+void test_smtp_settings() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+data_dir = "/tmp/sha"
+
+[smtp]
+host = "smtp.example.com"
+port = 465
+from = "auth@example.com"
+starttls = false
+username_env = "SHA_SMTP_USER"
+password_env = "SHA_SMTP_PASSWORD"
+
+[points]
+password = 5
+email_otp = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password", "email_otp"]
+
+[policy]
+default = 10
+)toml");
+    const auto config = fixture.load();
+    check(config.smtp.has_value(), "smtp section parsed");
+    check(config.smtp->host == "smtp.example.com", "smtp host");
+    check(config.smtp->port == 465, "smtp port");
+    check(config.smtp->from == "auth@example.com", "smtp from");
+    check(!config.smtp->starttls, "smtp starttls override");
+    check(config.smtp->username_env == "SHA_SMTP_USER" &&
+              config.smtp->password_env == "SHA_SMTP_PASSWORD",
+          "smtp credential variable names");
+}
+
+void test_smtp_requires_credentials_together() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+data_dir = "/tmp/sha"
+
+[smtp]
+host = "smtp.example.com"
+from = "auth@example.com"
+username_env = "SHA_SMTP_USER"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", kMixedSite);
+    expect_error(fixture, "must be set together", "half a credential pair is rejected");
+}
+
+void test_smtp_from_must_be_bare() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+data_dir = "/tmp/sha"
+
+[smtp]
+host = "smtp.example.com"
+from = "Auth <auth@example.com>"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", kMixedSite);
+    expect_error(fixture, "bare e-mail address", "a display name in smtp.from is rejected");
+}
+
+void test_email_otp_requires_smtp() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+data_dir = "/tmp/sha"
+
+[points]
+password = 5
+email_otp = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password", "email_otp"]
+
+[policy]
+default = 10
+)toml");
+    expect_error(fixture, "email_otp but [smtp] is not configured",
+                 "email_otp without smtp fails at startup");
+}
+
 int main() {
     test_valid_config();
     test_id_defaults_to_file_name();
@@ -684,6 +798,10 @@ int main() {
     test_missing_sites_dir();
     test_ticket_settings();
     test_bad_ticket_ttl();
+    test_smtp_settings();
+    test_smtp_requires_credentials_together();
+    test_smtp_from_must_be_bare();
+    test_email_otp_requires_smtp();
     test_manage_path_must_be_absolute();
     test_empty_sites_dir();
     test_parse_error_location();
