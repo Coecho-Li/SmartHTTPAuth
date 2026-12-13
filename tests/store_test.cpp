@@ -497,7 +497,8 @@ void test_postgres_store(const std::string& base_dsn) {
 
         check(system->revoke_user_sessions("u1", "") == 2,
               "postgres revoke_user_sessions");
-        check(!system->find_session("s1").has_value(), "postgres session revoked");
+        const auto revoked = system->find_session("s1");
+        check(revoked.has_value() && revoked->revoked, "postgres session revoked");
         check(system->delete_expired_sessions(100000) == 2,
               "postgres expired sessions deleted");
         check(system->count_sessions() == 0, "postgres system store is empty again");
