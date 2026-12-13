@@ -1,0 +1,458 @@
+# SmartHTTPAuth 设计文档
+
+- 版本：0.1（草案）
+- 日期：2026-12-13
+- 状态：设计已对齐，尚未开始实现
+- 许可证：GPL-3.0-or-later
+
+---
+
+## 0. English summary
+
+SmartHTTPAuth is a forward-auth sidecar for nginx (`auth_request`) and
+Traefik-style `forwardAuth`. It never proxies application traffic and never
+acts as a tunnel. It supports three per-site authentication modes (`basic`,
+`mixed`, `external_oauth`), typed user namespaces (`basic`, `mixed`,
+`external`), path-based score thresholds, TOTP / WebAuthn / email MFA,
+cookie-group SSO, and an optional zero-subrequest "ticket" enforcement mode
+verified by nginx `njs`. The service only handles login, step-up, logout and
+management pages; business requests are either checked with a lightweight
+subrequest or verified by nginx itself.
+
+---
+
+## 1. 定位
+
+SmartHTTPAuth 是一个常驻的认证旁路服务：
+
+- 监听 Unix socket（可为每个站点单独一个，也可共用），可选同时监听 TCP。
+- 被 nginx `auth_request` 或 Traefik `forwardAuth` 调用，返回“放行 / 拒绝 / 跳转登录”。
+- 只在 `/_auth`、`/auth/*`、站点管理页这些 location 被代理。
+- **从不代理业务页面，不做隧道，不反代流量。**
+- 不提供用户注册、不充当通用 IdP、不做中心化多实例控制台。
+
+## 2. 术语
+
+| 术语 | 含义 |
+|---|---|
+| 站点 site | 一个受保护的服务，对应一份 `sites.d/*.toml` |
+| 命名空间 namespace | 一组用户数据及其存储；类型必须与站点 mode 一致 |
+| 模式 mode | `basic` / `mixed` / `external_oauth`，站点三选一 |
+| 执行方式 enforcement | `auth_request`（默认）或 `ticket`（零子请求） |
+| 因子 factor | 密码、TOTP、WebAuthn、邮件验证码、恢复码、绑定式 OAuth |
+| 积分 score | 因子通过后累计的数值，只有 `mixed` 模式使用 |
+| 阈值 threshold | 访问某路径所需的最低积分，按站点配置 |
+| 票据 ticket | 签名 Cookie，`ticket` 模式下由 nginx 自行验证 |
+| SSO 组 | 共享 Cookie 与登录状态的站点分组 |
+
+## 3. 部署
+
+### 3.1 监听
+
+- 全局 socket：`unix:/run/smart-http-auth/auth.sock`（可配）。
+- 站点可声明独立 socket：`listen = "unix:/run/smart-http-auth/blog.sock"`。
+  - 配置了独立 socket 时，站点身份由连接决定，不需要额外 header。
+  - 未配置时落到全局 socket，按 `X-Auth-Site` → `Host` → 默认站点依次匹配。
+- 可选 TCP 监听（容器/非 nginx 场景）。
+
+### 3.2 nginx（auth_request 模式）
+
+```nginx
+location = /_auth {
+    internal;
+    proxy_pass http://unix:/run/smart-http-auth/blog.sock:/_auth;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Original-URI     $request_uri;
+    proxy_set_header X-Original-Method  $request_method;
+    proxy_set_header Cookie             $http_cookie;
+    proxy_set_header X-Auth-Site        blog;   # 共用 socket 时必填
+}
+
+# 登录、OAuth 回调、step-up、登出、管理页
+location /auth/ {
+    proxy_pass http://unix:/run/smart-http-auth/blog.sock;
+    proxy_set_header X-Auth-Site blog;
+}
+
+location / {
+    auth_request /_auth;
+    # auth_request_set 把身份头转给后端（仅在站点配置开启时）
+    error_page 401 = @login;
+}
+```
+
+### 3.3 nginx（ticket 模式）
+
+```nginx
+js_import /etc/nginx/njs/smart-http-auth.js;
+
+location / {
+    set $sha_site blog;
+    js_access smart_auth.access;
+    # 可选：把票据里的身份写回 upstream header
+}
+```
+
+ticket 模式下 nginx 验签并比对 `policy.json`，不调用本服务。
+
+### 3.4 管理端
+
+- 独立 TCP：默认 `127.0.0.1:9091`。
+- **不做鉴权**（按需求），只允许本机访问；如经 nginx 暴露到公网，风险由部署方承担。
+- 提供配置编辑、用户管理、会话管理、绑定管理、审计查看。
+- 应用内“超级用户”权限，不是系统 root。
+
+### 3.5 高可用
+
+- 多实例共享 **MySQL/PostgreSQL** 主库；SQLite 仅单机。
+- 会话存主库，进程内 LRU 只做加速。
+- ticket 模式要求各实例/nginx 共享同一签名密钥文件。
+
+## 4. 站点与模式
+
+### 4.1 站点配置
+
+`/etc/smart-http-auth/sites.d/blog.toml`：
+
+```toml
+id = "blog"
+hosts = ["blog.example.com"]
+listen = "unix:/run/smart-http-auth/blog.sock"   # 可选
+mode = "mixed"                                   # basic | mixed | external_oauth
+namespace = "corp"
+sso_group = "corp"                               # 可选
+enforcement = "auth_request"                     # auth_request | ticket
+manage_path = "/_manage"                         # 可选，站点管理页路径
+methods = ["password", "totp", "webauthn", "email_otp", "recovery"]
+
+[policy]
+default = 10                                     # 必填
+
+[[policy.paths]]
+path = "/admin"
+threshold = 15
+allow_groups = ["admins"]
+
+[["policy.paths::allow_relax"]]
+path = "/public"
+threshold = 0
+```
+
+### 4.2 三种模式
+
+| 模式 | 身份来源 | 积分 | MFA | 典型场景 |
+|---|---|---|---|---|
+| `basic` | HTTP Basic | 否 | 否 | API、内网小工具 |
+| `mixed` | 网页表单（密码 / 已绑定 OAuth） | 是 | 是 | 面向人的站点 |
+| `external_oauth` | 唯一外部 IdP | 否 | 由 IdP 负责 | 企业 SSO |
+
+三种模式互斥，站点只能选一种。
+
+## 5. 认证流程
+
+### 5.1 basic
+
+1. 请求带 `Authorization: Basic ...`，校验命名空间用户。
+2. 成功则创建（或刷新）会话并返回 200；也接受已有的有效 Cookie，避免每次都弹窗。
+3. 失败返回 401 + `WWW-Authenticate: Basic realm="<site>"`。
+4. 不参与积分，不做 MFA；路径 ACL 仍然生效。
+
+### 5.2 mixed
+
+1. `GET /auth/login?rd=<原始地址>` → 用户名表单。
+2. 提交用户名 → 进入方式选择页（密码 / TOTP / WebAuthn / 邮件码 / 恢复码 / OAuth）。
+   - 默认不暴露账号是否存在（可配置）。
+3. 任一方式通过后，会话累计该方式的积分：
+   - 密码或已绑定 OAuth 可用于**识别身份**；
+   - TOTP / WebAuthn / 邮件码 / 恢复码需要先有身份上下文。
+4. 每次成功后检查目标路径阈值：
+   - 达到 → 跳回 `rd`；
+   - 未达到 → step-up 页面，继续加因子；
+   - 用户没有任何可用因子且未达阈值 → 拒绝（403），但会话保留部分积分，可访问低阈值的管理页去绑定因子。
+5. 登录页与站点同域或统一认证域名均可；Cookie 与 WebAuthn 按域名处理。
+
+**积分**：每种方式/provider 的 `points` 必须显式配置；缺失则启动失败。没有默认值。
+
+**阈值**：只来自路径规则（见第 6 节）；用户表、用户组不存阈值。
+
+### 5.3 external_oauth
+
+1. 实例只允许一个外部 provider。
+2. 登录 → 跳转 provider → 回调换取 token，取出 `sub`、`email`、`email_verified`、`groups` 等 claim。
+3. 按站点 CEL 表达式匹配：
+   - 通过 → 建会话并跳回；
+   - 不通过 → 403。
+4. 本地无用户表；会话中保存外部身份。路径积分阈值不适用，ACL 如配置则按 claim 中的组判断。
+
+### 5.4 登出与恢复
+
+- 登出：删除会话、清除 Cookie；ticket 模式下只清 Cookie，票据到期前在其它浏览器仍有效（见 8.4）。
+- 恢复渠道：管理端、CLI、恢复码、邮件一次性重置链接。
+- 改密时“退出其他设备”由用户勾选，默认不勾；禁用用户立即删除其全部会话。
+
+### 5.5 站点启用的认证方式
+
+```toml
+methods = ["password", "totp", "webauthn", "email_otp", "recovery", "oauth:corp"]
+```
+
+- 只有列出的方式会出现在登录页；未列出的不参与。
+- `[points]` 必须为所有出现的方式/provider 配置分数；缺失则启动失败。
+- `basic` 模式固定只用 HTTP Basic，忽略 `methods`。
+- `external_oauth` 模式忽略 `methods` 与 `points`。
+- 邮件验证码需要 SMTP 配置；WebAuthn 需要 HTTPS 与站点域名匹配。
+
+## 6. 路径与阈值
+
+### 6.1 规范化
+
+匹配前对请求路径做：
+
+1. 取 `X-Original-URI` / 请求 URI；
+2. 丢弃 `?query` 与 `#fragment`（query 仅供站点选择等使用）；
+3. 百分号解码（UTF-8，非法编码拒绝）；
+4. 合并连续 `/`；
+5. 解析 `.` 与 `..`，越界拒绝；
+6. 保证以 `/` 开头。
+
+### 6.2 匹配与继承
+
+- 最长前缀匹配；`/admin` 匹配 `/admin` 与 `/admin/x`，`/admin/` 匹配子路径但不匹配 `/admin`。
+- 阈值与 ACL 都是**字段级继承**：规则未写该字段时，向父路径找；父路径没有则用 `[policy] default`。
+- ACL：`allow_groups` / `allow_users`；不在名单内直接 403，与积分无关。
+- 空列表表示“显式不限制”，与“未配置”区分。
+
+### 6.3 允许放宽
+
+低于父级有效阈值的规则必须带属性标识符：
+
+```toml
+[["policy.paths::allow_relax"]]
+path = "/public"
+threshold = 0
+```
+
+- TOML 裸键不能含 `:`，必须加引号；YAML 写作 `"policy.paths::allow_relax":`。
+- 属性只作用于本条规则，不向下继承。
+- 未标属性却低于父值 → 启动失败。
+
+## 7. 命名空间与用户源
+
+### 7.1 类型
+
+| 类型 | 允许的存储 | 内容 |
+|---|---|---|
+| `basic` | SQLite / MySQL / PostgreSQL / CSV / TXT / 配置内单用户 | 密码哈希、邮箱、组、禁用标记 |
+| `mixed` | SQLite / MySQL / PostgreSQL | 以上 + TOTP/WebAuthn/恢复码 + OAuth 绑定 + 会话 |
+| `external` | 会话存储 | 无本地用户，引用唯一 provider |
+
+- 站点 `mode` 与 `namespace.type` 不一致 → 启动失败。
+- 不同类型互斥，不能共用；同类型可被多个站点共享。
+- CSV/TXT/单用户仅用于 `basic`；`mixed` 必须用 SQL，避免 MFA 密钥落明文文件。
+
+### 7.2 配置
+
+```toml
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"          # sqlite | mysql | postgres
+dsn = "/var/lib/smart-http-auth/corp.db"
+
+[namespaces.legacy]
+type = "basic"
+driver = "csv"
+path = "/etc/smart-http-auth/legacy.csv"
+columns = { username = "login", password = "hash", groups = "roles", disabled = "off" }
+```
+
+- CSV 列名可映射；`groups` 用分号分隔。
+- TXT 采用 htpasswd 风格：`username:hash[:group1,group2]`。
+- 单用户模式仅 `basic`，凭据写在配置里。
+- SQL 命名空间支持热加载用户数据；CSV/TXT 按 mtime 重载。
+
+### 7.3 密码
+
+- 默认 Argon2id；可读取 bcrypt / PBKDF2 便于迁移。
+- 最短 8 位，可在命名空间配置；不做复杂度强制。
+- 用户名不区分大小写，显示保留原样。
+
+## 8. 会话与 SSO
+
+### 8.1 模型
+
+- 默认服务端会话：Cookie 只存随机 ID，会话存主库，进程内 LRU 缓存。
+- 可选 `stateless` / `hybrid`（按站点配置），用于特殊部署。
+- Cookie：`sha_<sso_group>`（未分组时按站点命名），`HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`。
+
+### 8.2 时长
+
+- 默认：空闲 12 小时、绝对 7 天；“记住我”空闲/绝对 30 天。
+- 每站点可覆盖。
+- 滑动：每次请求更新 `last_seen`，写库节流为最多每分钟一次。
+- 绝对上限防止无限滑动。
+
+### 8.3 SSO
+
+- 站点声明同名 `sso_group` 才共享 Cookie；未声明/留空则独立。
+- 同组站点必须属于同一命名空间，否则启动失败。
+- 组域名在全局配置中声明：
+
+```toml
+[sso.corp]
+domain = ".example.com"
+```
+
+- 不支持跨可注册域；跨根域只能靠 OAuth。
+
+### 8.4 吊销
+
+- `auth_request`：删会话立即生效。
+- `ticket`：票据到期才失效；登出只清 Cookie；改密/禁用不影响已发出的票据。
+- 禁用用户、删除用户仍会阻止新登录。
+
+## 9. MFA
+
+| 因子 | 说明 |
+|---|---|
+| TOTP | 6 位 / 30 秒 / 允许 ±1 窗口；二维码 + 手动密钥 |
+| 恢复码 | 10 个一次性，哈希存储，用掉即失效，可重新生成 |
+| WebAuthn | 每用户可存多条凭据，每条绑定自己的 `rp_id`；登录按当前域名匹配 |
+| 邮件验证码 | 6 位 / 10 分钟；SMTP 配置；重发限速 |
+| 密码 | Argon2id |
+
+- 初始绑定在登录 step-up 中完成，或由管理端/CLI 预置。
+- 自服务管理页的阈值就是它自己路径的阈值，由运维配置（可以设低以便绑定因子）。
+- 邮件重置：一次性链接，10 分钟，单次使用。
+
+## 10. ticket 模式（零子请求）
+
+- 站点 `enforcement = "ticket"`；仅支持 `mixed` / `external_oauth`。
+- 登录/step-up 成功后签发 HMAC-SHA256 票据 Cookie：
+
+```
+v1.<base64url(payload)>.<base64url(hmac)>
+payload: { ns, uid, uname, groups, score, fexp, iat, exp, abs, mode, provider }
+```
+
+- 程序生成：
+  - `/var/lib/smart-http-auth/ticket.key`（0600，HA 需共享）；
+  - `/var/lib/smart-http-auth/policy/<site>.json`（路径阈值、ACL、新鲜度窗口）。
+- nginx `njs` 每次请求：验签、查过期、规范化路径、比阈值与 ACL、检查因子新鲜度；通过则放行。
+- 滑动：njs 在剩余时间不足一半时重签新票据。
+- 策略/密钥变更需要 `nginx -s reload`。
+- **已知代价**：改密/禁用/登出不能立即吊销已发出的票据；需要即时吊销的站点请用 `auth_request`。
+
+## 11. 管理端与 CLI
+
+### 11.1 管理端
+
+- 默认 `127.0.0.1:9091`，无鉴权。
+- 功能：用户增删改查、重置密码/TOTP、会话查看/踢除、OAuth 绑定、审计查看、配置原文编辑。
+- 配置编辑：原始 TOML/YAML → 校验 → 原子写 → 触发热加载；校验失败不写。
+- 安全措施：仅绑定本机、Host 头校验；若配置为非 loopback，启动时打印显著警告并写审计。
+
+### 11.2 CLI
+
+```
+smart-http-auth --config <file>          # 启动
+smart-http-auth check-config             # 仅校验
+smart-http-auth init-db --namespace corp
+smart-http-auth user add|passwd|disable|enable|list|import
+smart-http-auth user reset-totp
+smart-http-auth session list|revoke
+smart-http-auth key rotate-ticket
+smart-http-auth version
+```
+
+## 12. 安全
+
+- 防开放重定向：`rd` 必须是同源路径或允许列表内。
+- CSRF：登录/管理页面使用一次性 token。
+- CSP、`X-Frame-Options`、`Referrer-Policy`。
+- 常量时间比较签名与哈希。
+- 限速：默认每 IP 5 次失败 / 15 分钟锁定；默认内存计数，可切主库。
+- 审计：登录成功/失败、因子变更、绑定、会话、配置、管理操作；默认保留 90 天。
+- 秘密：OAuth/SMTP 密钥从环境变量或文件读取，不写日志。
+- 用户名枚举：默认隐藏，可配置按用户显示方式列表。
+
+## 13. 可观测性
+
+- 日志：默认文本，可切 JSON；字段含时间、级别、站点、命名空间、用户、请求 ID、结果。
+- 指标（管理端端口）：鉴权总数、按原因失败数、活跃会话、登录成功/失败、票据验证数。
+- 审计写主库，可选同时写文件。
+
+## 14. 错误与响应
+
+| 状态 | 场景 |
+|---|---|
+| 200 | 放行；按配置附加身份头 |
+| 401 | Basic 失败，带 `WWW-Authenticate` |
+| 302 | 跳转登录 / step-up；`Location` 带 `rd` |
+| 403 | ACL 不通过、external OAuth 不匹配、策略拒绝 |
+| 400 | 路径非法、请求格式错误 |
+| 429 | 限速 |
+| 5xx | 内部错误；失败关闭 |
+
+身份头默认**不发**；站点可配置头名与内容。
+
+## 15. 配置参考（摘要）
+
+```toml
+[server]
+listen = "unix:/run/smart-http-auth/auth.sock"
+admin_listen = "127.0.0.1:9091"
+
+[session]
+backend = "server"        # server | stateless | hybrid
+idle = "12h"
+absolute = "7d"
+remember = "30d"
+
+[security]
+password_min_length = 8
+enumeration_protection = true
+rate_limit_backend = "memory"
+rate_limit_attempts = 5
+rate_limit_window = "15m"
+
+[audit]
+retention = "90d"
+
+[points]
+password = 5
+totp = 5
+webauthn = 10
+email_otp = 3
+recovery_code = 3
+
+[smtp]
+host = "smtp.example.com"
+port = 587
+from = "auth@example.com"
+
+[oauth.providers.corp]
+issuer = "https://idp.example.com"
+client_id = "..."
+client_secret_env = "SHA_OAUTH_CORP_SECRET"
+scopes = ["openid", "email", "profile"]
+points = 8
+mode = "factor"           # factor | identity
+allow_auto_link = false
+```
+
+## 16. 非目标
+
+- 不代理业务流量，不做隧道。
+- 不提供用户注册。
+- 不做中心化多实例管理。
+- 不实现 OAuth 授权服务器。
+- 不支持跨可注册域的 Cookie SSO。
+
+## 17. 待办/待确认
+
+- 数据库测试账号（用户稍后提供）。
+- GitHub Actions 运行环境与 secrets。
+- njs 版本兼容范围。
+- 英文版文档（`docs/en/`）。
+- 管理端页面细节与前端实现。

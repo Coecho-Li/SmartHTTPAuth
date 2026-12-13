@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace sha {
+
+struct Options {
+    std::string command = "run";
+    std::string config = "/etc/smart-http-auth/config.toml";
+    bool help = false;
+    bool version = false;
+};
+
+// Throws std::invalid_argument on unknown options or missing values.
+Options parse_args(const std::vector<std::string>& args);
+
+std::string usage();
+
+}  // namespace sha

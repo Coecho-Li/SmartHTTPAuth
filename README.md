@@ -1,0 +1,59 @@
+# SmartHTTPAuth
+
+Forward-auth sidecar for nginx (`auth_request`) and Traefik-style
+`forwardAuth`. It authenticates users and then gets out of the way: it never
+proxies application traffic.
+
+- Three per-site modes: `basic`, `mixed` (password + MFA), `external_oauth`
+- Typed user namespaces: SQLite / MySQL / PostgreSQL, CSV/TXT, single user
+- Path-based score thresholds, TOTP, WebAuthn, email OTP, recovery codes
+- Cookie-group SSO; optional zero-subrequest ticket mode verified by nginx njs
+- GPL-3.0-or-later
+
+**Status: skeleton.** Only the CLI surface and CI exist right now.
+
+## Documentation
+
+- [Design](docs/design.md)
+- [Architecture](dev-docs/architecture.md)
+- [Decisions](dev-docs/decisions.md)
+- [Build and test rules](dev-docs/build-and-test.md)
+
+## Building
+
+**Never build on the local machine.** Compilation happens in GitHub Actions
+only; a local build can exhaust memory and freeze the host.
+
+Push a `dev-*` branch and watch CI:
+
+```sh
+gh run list --limit 5
+gh run watch <run-id>
+```
+
+Download artifacts:
+
+```sh
+gh run download <run-id> -n smart-http-auth-debian-trixie
+```
+
+## Testing
+
+Tests run in a 1 CPU / 512 MB `debian:trixie` container that must not be
+removed:
+
+```sh
+docker run -d --name sha-test \
+  --cpus=1 --memory=512m --memory-swap=512m --pids-limit=256 \
+  debian:trixie sleep infinity
+
+docker cp smart-http-auth sha-test:/usr/local/bin/
+docker exec sha-test smart-http-auth --version
+```
+
+See [dev-docs/build-and-test.md](dev-docs/build-and-test.md) for the full
+rules.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
