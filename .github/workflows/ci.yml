@@ -50,4 +50,5 @@ jobs:
           path: |
             build/smart-http-auth
             build/sha_cli_test
+            build/sha_policy_test
           if-no-files-found: error

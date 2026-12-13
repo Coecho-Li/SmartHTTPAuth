@@ -15,6 +15,7 @@ option(SHA_BUILD_TESTS "Build tests" ON)
 
 add_library(sha_core STATIC
     src/cli.cpp
+    src/policy.cpp
 )
 
 target_include_directories(sha_core PUBLIC src)
@@ -35,4 +36,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_cli_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME cli COMMAND sha_cli_test)
+
+    add_executable(sha_policy_test tests/policy_test.cpp)
+    target_link_libraries(sha_policy_test PRIVATE sha_core)
+    target_compile_options(sha_policy_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME policy COMMAND sha_policy_test)
 endif()
