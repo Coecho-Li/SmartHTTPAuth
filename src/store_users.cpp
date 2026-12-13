@@ -420,6 +420,24 @@ bool SqlUserStore::set_disabled(std::string_view username_lower, bool disabled,
     return database_->changes() > 0;
 }
 
+bool SqlUserStore::set_email(std::string_view username_lower, std::string_view email,
+                             bool verified, std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE users SET email = ?, email_verified = ?, updated_at = ? "
+        "WHERE username_lower = ?");
+    if (email.empty()) {
+        statement->bind_null(1);
+    } else {
+        statement->bind(1, email);
+    }
+    statement->bind(2, static_cast<std::int64_t>(verified ? 1 : 0));
+    statement->bind(3, now);
+    statement->bind(4, users::lowercase_ascii(username_lower));
+    statement->step();
+    return database_->changes() > 0;
+}
+
 bool SqlUserStore::set_groups(std::string_view username_lower,
                               const std::vector<std::string>& groups) {
     std::lock_guard lock(mutex_);
@@ -528,6 +546,59 @@ void SqlUserStore::set_totp_last_step(std::string_view user_id, std::int64_t las
 void SqlUserStore::delete_totp(std::string_view user_id) {
     std::lock_guard lock(mutex_);
     auto statement = database_->prepare("DELETE FROM totp WHERE user_id = ?");
+    statement->bind(1, user_id);
+    statement->step();
+}
+
+std::optional<EmailOtpRecord> SqlUserStore::find_email_otp(std::string_view user_id) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT user_id, code_hash, expires_at, attempts, created_at FROM email_otp "
+        "WHERE user_id = ?");
+    statement->bind(1, user_id);
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    EmailOtpRecord record;
+    record.user_id = statement->column_text(0);
+    record.code_hash = statement->column_text(1);
+    record.expires_at = statement->column_int(2);
+    record.attempts = static_cast<int>(statement->column_int(3));
+    record.created_at = statement->column_int(4);
+    return record;
+}
+
+void SqlUserStore::upsert_email_otp(const EmailOtpRecord& record) {
+    std::lock_guard lock(mutex_);
+    // Replace (rather than update) so a reused user id can never inherit an
+    // attempt counter from an older code.
+    {
+        auto remove = database_->prepare("DELETE FROM email_otp WHERE user_id = ?");
+        remove->bind(1, record.user_id);
+        remove->step();
+    }
+    auto insert = database_->prepare(
+        "INSERT INTO email_otp (user_id, code_hash, expires_at, attempts, created_at) "
+        "VALUES (?, ?, ?, ?, ?)");
+    insert->bind(1, record.user_id);
+    insert->bind(2, record.code_hash);
+    insert->bind(3, record.expires_at);
+    insert->bind(4, static_cast<std::int64_t>(record.attempts));
+    insert->bind(5, record.created_at);
+    insert->step();
+}
+
+void SqlUserStore::set_email_otp_attempts(std::string_view user_id, int attempts) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("UPDATE email_otp SET attempts = ? WHERE user_id = ?");
+    statement->bind(1, static_cast<std::int64_t>(attempts));
+    statement->bind(2, user_id);
+    statement->step();
+}
+
+void SqlUserStore::delete_email_otp(std::string_view user_id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM email_otp WHERE user_id = ?");
     statement->bind(1, user_id);
     statement->step();
 }

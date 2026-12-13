@@ -82,6 +82,23 @@ struct RecoveryResult {
     std::string detail;
 };
 
+// Result of requesting an e-mail code. Delivery problems are reported as
+// Internal with a detail that is safe to log.
+struct EmailOtpSendResult {
+    enum class Status {
+        Ok,
+        NoSession,
+        NotConfigured,
+        NoEmail,
+        Cooldown,
+        RateLimited,
+        Internal,
+    };
+    Status status = Status::Internal;
+    std::string detail;
+    std::int64_t expires_at = 0;
+};
+
 struct PasswordChangeResult {
     enum class Status { Ok, NoSession, InvalidOldPassword, TooShort, RateLimited, Internal };
     Status status = Status::Internal;
@@ -175,6 +192,20 @@ class Service {
                                   std::string_view code,
                                   const RequestContext& context,
                                   std::int64_t now);
+
+    // Sends a fresh e-mail code to the session user. The code itself never
+    // leaves the process: it is presented only to the SMTP server.
+    EmailOtpSendResult send_email_otp(const config::Site& site,
+                                      std::string_view session_id,
+                                      const RequestContext& context,
+                                      std::int64_t now);
+
+    // Verifies an e-mail code and adds the factor to the session.
+    StepUpResult step_up_email_otp(const config::Site& site,
+                                   std::string_view session_id,
+                                   std::string_view code,
+                                   const RequestContext& context,
+                                   std::int64_t now);
 
     // Starts TOTP enrollment for the session user. The password is required
     // again so a stolen session cannot silently add a new factor.

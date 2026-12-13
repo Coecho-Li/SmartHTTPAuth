@@ -160,6 +160,88 @@ void test_reset_factors() {
     check(manager.recovery_codes_left(user.id) == 0, "recovery codes removed");
 }
 
+void test_email_otp() {
+    Fixture fixture;
+    sha::mfa::Manager manager(*fixture.store, fixture.key_path);
+    const std::string user_id = "u1";
+
+    // A missing code is reported distinctly from a wrong one.
+    check(manager.verify_email_otp(user_id, "123456", kNow) ==
+              sha::mfa::Manager::EmailOtpStatus::NotIssued,
+          "no code requested yet");
+
+    const auto first = manager.issue_email_otp(user_id, kNow);
+    check(first.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok, "code issued");
+    check(first.code.size() == 6, "code has six digits", first.code);
+    check(first.expires_at == kNow + 600000, "code lives ten minutes");
+    for (const char c : first.code) {
+        check(c >= '0' && c <= '9', "code is numeric");
+    }
+
+    const auto immediate = manager.issue_email_otp(user_id, kNow + 30'000);
+    check(immediate.status == sha::mfa::Manager::EmailOtpIssueStatus::Cooldown,
+          "second request inside the cooldown is refused");
+    const auto later = manager.issue_email_otp(user_id, kNow + 61'000);
+    check(later.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok,
+          "request after the cooldown is allowed");
+
+    // Spaces and dashes are ignored while typing.
+    std::string typed = later.code;
+    typed.insert(3, "-");
+    check(manager.verify_email_otp(user_id, "000000", kNow + 62'000) ==
+              sha::mfa::Manager::EmailOtpStatus::Invalid,
+          "wrong code rejected");
+    check(manager.verify_email_otp(user_id, typed, kNow + 63'000) ==
+              sha::mfa::Manager::EmailOtpStatus::Ok,
+          "code with separators accepted");
+
+    // A used code cannot be replayed.
+    check(manager.verify_email_otp(user_id, later.code, kNow + 64'000) ==
+              sha::mfa::Manager::EmailOtpStatus::NotIssued,
+          "used code is gone");
+
+    // Expiry removes the row.
+    const auto expiring = manager.issue_email_otp(user_id, kNow + 120'000);
+    check(expiring.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok, "code issued again");
+    check(manager.verify_email_otp(user_id, expiring.code, kNow + 120'000 + 600'001) ==
+              sha::mfa::Manager::EmailOtpStatus::Expired,
+          "expired code rejected");
+    check(manager.verify_email_otp(user_id, expiring.code, kNow + 121'000) ==
+              sha::mfa::Manager::EmailOtpStatus::NotIssued,
+          "expired row removed");
+
+    // Five wrong attempts burn the code.
+    const auto burning = manager.issue_email_otp(user_id, kNow + 200'000);
+    check(burning.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok, "code for attempt test");
+    for (int i = 0; i < 4; ++i) {
+        check(manager.verify_email_otp(user_id, "999999", kNow + 201'000 + i) ==
+                  sha::mfa::Manager::EmailOtpStatus::Invalid,
+              "wrong attempt below the limit");
+    }
+    check(manager.verify_email_otp(user_id, "999999", kNow + 205'000) ==
+              sha::mfa::Manager::EmailOtpStatus::TooMany,
+          "fifth wrong attempt burns the code");
+    check(manager.verify_email_otp(user_id, burning.code, kNow + 206'000) ==
+              sha::mfa::Manager::EmailOtpStatus::NotIssued,
+          "burned code cannot be used");
+
+    // clear_email_otp invalidates a pending code.
+    const auto cleared = manager.issue_email_otp(user_id, kNow + 300'000);
+    check(cleared.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok, "code before clearing");
+    manager.clear_email_otp(user_id);
+    check(manager.verify_email_otp(user_id, cleared.code, kNow + 301'000) ==
+              sha::mfa::Manager::EmailOtpStatus::NotIssued,
+          "cleared code is gone");
+
+    // A different key cannot verify a stored hash.
+    const auto pending = manager.issue_email_otp(user_id, kNow + 400'000);
+    check(pending.status == sha::mfa::Manager::EmailOtpIssueStatus::Ok, "code for key test");
+    sha::mfa::Manager other(*fixture.store, (fixture.root / "other.key").string());
+    check(other.verify_email_otp(user_id, pending.code, kNow + 401'000) ==
+              sha::mfa::Manager::EmailOtpStatus::Invalid,
+          "another key cannot verify the code");
+}
+
 void test_isolated_keys() {
     Fixture fixture;
     sha::mfa::Manager first(*fixture.store, fixture.key_path);
@@ -184,6 +266,7 @@ int main() {
     test_totp_enrollment();
     test_recovery_codes();
     test_reset_factors();
+    test_email_otp();
     test_isolated_keys();
 
     if (failures != 0) {

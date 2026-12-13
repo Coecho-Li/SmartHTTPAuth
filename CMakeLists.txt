@@ -60,6 +60,7 @@ add_library(sha_core STATIC
     src/secret_box.cpp
     src/server.cpp
     src/session.cpp
+    src/smtp.cpp
     src/store_system.cpp
     src/store_users.cpp
     src/ticket.cpp
@@ -166,6 +167,13 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_ticket_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME ticket COMMAND sha_ticket_test)
+
+    add_executable(sha_smtp_test tests/smtp_test.cpp)
+    target_link_libraries(sha_smtp_test PRIVATE sha_core)
+    target_compile_options(sha_smtp_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME smtp COMMAND sha_smtp_test)
+    set_tests_properties(smtp PROPERTIES TIMEOUT 60)
 
     add_executable(sha_runtime_test tests/runtime_test.cpp)
     target_link_libraries(sha_runtime_test PRIVATE sha_core)

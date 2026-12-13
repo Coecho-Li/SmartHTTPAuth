@@ -12,7 +12,9 @@ struct Options {
     std::string config = "/etc/smart-http-auth/config.toml";
     std::string namespace_name;
     std::string username;
+    std::string email;
     std::vector<std::string> groups;
+    bool email_unverified = false;
     bool help = false;
     bool version = false;
 };

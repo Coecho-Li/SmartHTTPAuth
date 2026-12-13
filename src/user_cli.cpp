@@ -66,8 +66,8 @@ std::optional<Opened> open_namespace(const Options& options) {
     switch (opened.ns->store) {
         case config::Store::Sqlite:
         case config::Store::Mysql:
-            break;
         case config::Store::Postgres:
+            break;
         case config::Store::Csv:
         case config::Store::Txt:
         case config::Store::Inline:
@@ -217,6 +217,52 @@ int user_set_disabled(const Options& options, bool disabled) {
     return 0;
 }
 
+int user_set_email(const Options& options) {
+    const auto opened = open_namespace(options);
+    if (!opened) {
+        return 1;
+    }
+    if (options.username.empty()) {
+        return usage_error("--username is required");
+    }
+    if (options.email.empty()) {
+        return usage_error("--email is required");
+    }
+    // Not a full RFC 5322 parser: reject the mistakes an operator actually
+    // makes (spaces, missing domain, header injection) and leave the rest.
+    bool valid = options.email.size() <= 254;
+    std::size_t at = std::string::npos;
+    for (std::size_t i = 0; valid && i < options.email.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(options.email[i]);
+        if (c <= 0x20 || c == 0x7f || c == '<' || c == '>' || c == ',' || c == ';') {
+            valid = false;
+        } else if (c == '@') {
+            if (at != std::string::npos) {
+                valid = false;
+            }
+            at = i;
+        }
+    }
+    if (!valid || at == std::string::npos || at == 0 || at + 1 >= options.email.size() ||
+        options.email.find('.', at) == std::string::npos) {
+        return fail("invalid e-mail address: " + options.email);
+    }
+
+    try {
+        if (!opened->store->set_email(options.username, options.email,
+                                      !options.email_unverified, now_ms())) {
+            return fail("user " + users::lowercase_ascii(options.username) + " does not exist");
+        }
+    } catch (const std::exception& error) {
+        return fail(error.what());
+    }
+
+    std::printf("mailbox for %s set to %s (%s)\n",
+                users::lowercase_ascii(options.username).c_str(), options.email.c_str(),
+                options.email_unverified ? "unverified" : "verified");
+    return 0;
+}
+
 }  // namespace
 
 int run_user_command(const Options& options) {
@@ -226,6 +272,9 @@ int run_user_command(const Options& options) {
     }
     if (subcommand == "passwd") {
         return user_passwd(options);
+    }
+    if (subcommand == "email") {
+        return user_set_email(options);
     }
     if (subcommand == "list") {
         return user_list(options);

@@ -6,6 +6,7 @@
 #include "json.hpp"
 #include "oauth.hpp"
 #include "secret_box.hpp"
+#include "smtp.hpp"
 #include "store_users.hpp"
 #include "ticket.hpp"
 #include "time_util.hpp"
@@ -635,6 +636,145 @@ StepUpResult Service::step_up_recovery(const config::Site& site,
     result.user_id = user.username_lower;
     result.status = StepUpResult::Status::Ok;
     audit(site, &user, user.username, "step_up", "success", context, "recovery", now);
+    return result;
+}
+
+EmailOtpSendResult Service::send_email_otp(const config::Site& site,
+                                           std::string_view session_id,
+                                           const RequestContext& context,
+                                           std::int64_t now) {
+    EmailOtpSendResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = EmailOtpSendResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "email_otp") ||
+        !config_.smtp.has_value()) {
+        result.status = EmailOtpSendResult::Status::NotConfigured;
+        result.detail = "email_otp unavailable";
+        return result;
+    }
+    if (user.email.empty()) {
+        result.status = EmailOtpSendResult::Status::NoEmail;
+        result.detail = "the user has no mailbox";
+        return result;
+    }
+
+    // Five messages per limiter window, plus the per-code cooldown below.
+    const std::string key = "email_otp_send|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = EmailOtpSendResult::Status::RateLimited;
+        result.detail = "too many messages";
+        return result;
+    }
+
+    mfa::Manager::EmailOtpIssue issued;
+    try {
+        issued = manager->issue_email_otp(user.id, now);
+    } catch (const std::exception& error) {
+        result.status = EmailOtpSendResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    if (issued.status == mfa::Manager::EmailOtpIssueStatus::Cooldown) {
+        result.status = EmailOtpSendResult::Status::Cooldown;
+        result.detail = "a code was sent recently";
+        return result;
+    }
+
+    smtp::Message message;
+    message.to = user.email;
+    message.subject = "登录验证码 - " + site.id;
+    message.body = "你的验证码是 " + issued.code + "，10 分钟内有效。\n\n"
+                   "Your verification code is " + issued.code +
+                   "; it expires in 10 minutes.\n\n"
+                   "如果不是你本人操作，请忽略此邮件。\n"
+                   "If you did not try to sign in, ignore this message.\n";
+    try {
+        smtp::send(*config_.smtp, message);
+    } catch (const std::exception& error) {
+        // Do not leave a code that the user never received.
+        manager->clear_email_otp(user.id);
+        result.status = EmailOtpSendResult::Status::Internal;
+        result.detail = error.what();
+        audit(site, &user, user.username, "email_otp_send", "failure", context, "smtp", now);
+        return result;
+    }
+
+    limiter_.record_failure(key, now);
+    result.status = EmailOtpSendResult::Status::Ok;
+    result.expires_at = issued.expires_at;
+    audit(site, &user, user.username, "email_otp_send", "success", context, "", now);
+    return result;
+}
+
+StepUpResult Service::step_up_email_otp(const config::Site& site,
+                                        std::string_view session_id,
+                                        std::string_view code,
+                                        const RequestContext& context,
+                                        std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "email_otp")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "email_otp unavailable";
+        return result;
+    }
+
+    const std::string key = "email_otp|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = StepUpResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    switch (manager->verify_email_otp(user.id, code, now)) {
+        case mfa::Manager::EmailOtpStatus::Ok:
+            break;
+        case mfa::Manager::EmailOtpStatus::TooMany:
+            limiter_.record_failure(key, now);
+            audit(site, &user, user.username, "step_up", "failure", context,
+                  "email code burned", now);
+            result.status = StepUpResult::Status::RateLimited;
+            result.detail = "too many attempts; request a new code";
+            return result;
+        case mfa::Manager::EmailOtpStatus::Expired:
+            audit(site, &user, user.username, "step_up", "failure", context,
+                  "email code expired", now);
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "code expired";
+            return result;
+        case mfa::Manager::EmailOtpStatus::NotIssued:
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "no code was requested";
+            return result;
+        case mfa::Manager::EmailOtpStatus::Invalid:
+            limiter_.record_failure(key, now);
+            audit(site, &user, user.username, "step_up", "failure", context, "bad email code",
+                  now);
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "wrong code";
+            return result;
+    }
+
+    limiter_.reset(key);
+    result.score = add_factor(site, session_id, "email_otp", record);
+    result.user_id = user.username_lower;
+    result.status = StepUpResult::Status::Ok;
+    audit(site, &user, user.username, "step_up", "success", context, "email_otp", now);
     return result;
 }
 

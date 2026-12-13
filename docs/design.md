@@ -323,7 +323,27 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
   `create_schema=1` 时启动会执行 `CREATE SCHEMA IF NOT EXISTS`。所有值都通过参数绑定，
   服务不会把用户输入拼进 SQL。
 
-### 7.3 密码
+### 7.3 SMTP 与邮箱
+
+```toml
+[smtp]
+host = "smtp.example.com"
+port = 587
+from = "auth@example.com"
+starttls = true                     # 587 端口默认 STARTTLS
+username_env = "SHA_SMTP_USER"
+password_env = "SHA_SMTP_PASSWORD"
+```
+
+- 只投递 `email_otp` 验证码；不接收邮件，不做退信处理。
+- `starttls = true` 时强制升级 TLS 并校验服务器证书；服务器未提供 STARTTLS 即发送失败。
+- 凭据只从环境变量读取，配置里只写变量名。
+- 邮箱由管理员设置：`smart-http-auth user email -n corp -u alice --email alice@example.com`
+  （默认标记为已验证；`--unverified` 保留未验证状态）。
+- 验证码 6 位、10 分钟有效、最多尝试 5 次；重发间隔 60 秒，每个限流窗口最多 5 封。
+  验证成功、过期或用尽尝试次数都会删除该验证码。
+
+### 7.4 密码
 
 - 默认 Argon2id；可读取 bcrypt / PBKDF2 便于迁移。
 - 最短 8 位，可在命名空间配置；不做复杂度强制。
@@ -523,7 +543,7 @@ allow_auto_link = false
 
 ## 17. 待办/待确认
 
-- 数据库测试账号（用户稍后提供）。
+- MySQL 测试账号（用户稍后提供）；PostgreSQL 已在 `srv-d4-sql` 的隔离 schema 中验证。
 - GitHub Actions 运行环境与 secrets。
 - njs 版本兼容范围。
 - 英文版文档（`docs/en/`）。

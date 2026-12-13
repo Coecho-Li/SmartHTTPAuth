@@ -27,6 +27,16 @@ struct TotpRecord {
     std::optional<std::int64_t> last_step;
 };
 
+// One pending e-mail one-time code per user. `code_hash` is a keyed SHA-256
+// hex digest, so the six digit code is not readable from a database dump.
+struct EmailOtpRecord {
+    std::string user_id;
+    std::string code_hash;
+    std::int64_t expires_at = 0;
+    int attempts = 0;
+    std::int64_t created_at = 0;
+};
+
 // A registered WebAuthn credential. `credential_id` and `public_key` are
 // base64url encoded.
 struct WebAuthnCredential {
@@ -76,6 +86,10 @@ class SqlUserStore final : public users::UserSource {
                       std::string_view password_hash,
                       std::int64_t now);
     bool set_disabled(std::string_view username_lower, bool disabled, std::int64_t now);
+    // Pass an empty address to clear it. `verified` records that an
+    // administrator asserted ownership of the mailbox.
+    bool set_email(std::string_view username_lower, std::string_view email, bool verified,
+                   std::int64_t now);
     bool set_groups(std::string_view username_lower,
                     const std::vector<std::string>& groups);
 
@@ -86,6 +100,13 @@ class SqlUserStore final : public users::UserSource {
     void confirm_totp(std::string_view user_id, std::int64_t confirmed_at);
     void set_totp_last_step(std::string_view user_id, std::int64_t last_step);
     void delete_totp(std::string_view user_id);
+
+    // E-mail one-time codes. A new code replaces the previous one, so two
+    // codes are never valid at the same time.
+    std::optional<EmailOtpRecord> find_email_otp(std::string_view user_id) const;
+    void upsert_email_otp(const EmailOtpRecord& record);
+    void set_email_otp_attempts(std::string_view user_id, int attempts);
+    void delete_email_otp(std::string_view user_id);
 
     // Recovery codes. Hashes are SHA-256 hex; the plaintext codes are only
     // returned to the caller once.

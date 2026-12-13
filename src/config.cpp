@@ -434,6 +434,18 @@ void parse_smtp(const toml::table& root, Config& config, Errors& errors) {
     if (auto password = get_string(*smtp, "password_env", "smtp", errors)) {
         settings.password_env = *password;
     }
+    if (settings.username_env.empty() != settings.password_env.empty()) {
+        add(errors, "smtp.username_env and smtp.password_env must be set together");
+    }
+    if (!settings.from.empty()) {
+        const bool bare = settings.from.find('@') != std::string::npos &&
+                          settings.from.find(' ') == std::string::npos &&
+                          settings.from.find('<') == std::string::npos &&
+                          settings.from.find('>') == std::string::npos;
+        if (!bare) {
+            add(errors, "smtp.from must be a bare e-mail address");
+        }
+    }
     config.smtp = std::move(settings);
 }
 

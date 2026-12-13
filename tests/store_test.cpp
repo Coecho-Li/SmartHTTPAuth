@@ -204,6 +204,35 @@ void test_mutations() {
     check(alice.has_value() && alice->password_hash == "hash2", "password replaced");
     check(!store->set_password("nobody", "hash", 1), "set_password reports missing users");
 
+    check(store->set_email("alice", "Alice@Example.com", true, 2500), "set_email updates");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->email == "Alice@Example.com" && alice->email_verified,
+          "mailbox and verification flag roundtrip");
+    check(store->set_email("alice", "", false, 2600), "set_email clears");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->email.empty() && !alice->email_verified,
+          "mailbox cleared");
+    check(!store->set_email("nobody", "x@example.com", true, 1),
+          "set_email reports missing users");
+
+    sha::store::EmailOtpRecord otp;
+    otp.user_id = "u1";
+    otp.code_hash = "hash-one";
+    otp.expires_at = 9000;
+    otp.attempts = 1;
+    otp.created_at = 8000;
+    store->upsert_email_otp(otp);
+    auto pending = store->find_email_otp("u1");
+    check(pending.has_value() && pending->code_hash == "hash-one" &&
+              pending->expires_at == 9000 && pending->attempts == 1 &&
+              pending->created_at == 8000,
+          "email otp roundtrip");
+    store->set_email_otp_attempts("u1", 4);
+    pending = store->find_email_otp("u1");
+    check(pending.has_value() && pending->attempts == 4, "email otp attempts updated");
+    store->delete_email_otp("u1");
+    check(!store->find_email_otp("u1").has_value(), "email otp deleted");
+
     check(store->set_disabled("alice", true, 3000), "set_disabled updates");
     alice = store->find("alice");
     check(alice.has_value() && alice->disabled, "user is disabled");
@@ -417,8 +446,25 @@ void test_postgres_store(const std::string& base_dsn) {
               "postgres password replaced");
         check(store->set_disabled("carol", true, 3000), "postgres set_disabled");
         check(store->set_groups("carol", {"a", "b"}), "postgres set_groups");
+        check(store->set_email("carol", "carol@example.com", true, 4000),
+              "postgres set_email");
+        sha::store::EmailOtpRecord pending;
+        pending.user_id = "u-carol";
+        pending.code_hash = "hash";
+        pending.expires_at = 9000;
+        pending.created_at = 8000;
+        store->upsert_email_otp(pending);
+        const auto otp = store->find_email_otp("u-carol");
+        check(otp.has_value() && otp->attempts == 0 && otp->expires_at == 9000,
+              "postgres email otp roundtrip");
+        store->set_email_otp_attempts("u-carol", 2);
+        const auto after = store->find_email_otp("u-carol");
+        check(after.has_value() && after->attempts == 2, "postgres email otp attempts");
+        store->delete_email_otp("u-carol");
+        check(!store->find_email_otp("u-carol").has_value(), "postgres email otp deleted");
         const auto carol2 = store->find("carol");
-        check(carol2.has_value() && carol2->disabled && carol2->groups.size() == 2,
+        check(carol2.has_value() && carol2->disabled && carol2->groups.size() == 2 &&
+                  carol2->email == "carol@example.com" && carol2->email_verified,
               "postgres mutations roundtrip");
 
         expect_db_error(

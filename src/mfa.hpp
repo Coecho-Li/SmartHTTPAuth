@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -63,6 +64,28 @@ class Manager {
 
     // Factors: does the user have any second factor besides the password?
     std::size_t recovery_codes_left(std::string_view user_id) const;
+
+    // E-mail one-time codes. A code lives for `kEmailOtpTtl`, may be tried at
+    // most `kEmailOtpMaxAttempts` times, and cannot be replaced before
+    // `kEmailOtpCooldown` has passed. Only a keyed hash is stored.
+    static constexpr std::chrono::seconds kEmailOtpTtl{600};
+    static constexpr std::chrono::seconds kEmailOtpCooldown{60};
+    static constexpr int kEmailOtpMaxAttempts = 5;
+
+    enum class EmailOtpIssueStatus { Ok, Cooldown };
+
+    struct EmailOtpIssue {
+        EmailOtpIssueStatus status = EmailOtpIssueStatus::Cooldown;
+        std::string code;  // plaintext, only returned once
+        std::int64_t expires_at = 0;
+    };
+
+    enum class EmailOtpStatus { Ok, Invalid, Expired, NotIssued, TooMany };
+
+    EmailOtpIssue issue_email_otp(std::string_view user_id, std::int64_t now);
+    EmailOtpStatus verify_email_otp(std::string_view user_id, std::string_view code,
+                                    std::int64_t now);
+    void clear_email_otp(std::string_view user_id);
 
     // Replaces every recovery code and returns the new plaintext codes. The
     // caller must display them once; only hashes are stored.

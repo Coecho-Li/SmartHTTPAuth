@@ -53,6 +53,7 @@ retention = "90d"
 password = 5
 totp = 5
 webauthn = 10
+email_otp = 5
 recovery = 3
 
 # Shared-cookie groups. Sites referencing the same sso_group share a cookie
@@ -121,7 +122,11 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
 # [smtp]
 # host = "smtp.example.com"
 # port = 587
-# from = "auth@example.com"
-# starttls = true
-# username_env = "SHA_SMTP_USER"
+# from = "auth@example.com"       # bare address, no display name / 纯地址
+# starttls = true                 # verify the server certificate / 校验服务器证书
+# username_env = "SHA_SMTP_USER"  # credentials come from the environment
 # password_env = "SHA_SMTP_PASSWORD"
+#
+# The mailbox used by email_otp is set per user:
+# 邮件验证码使用每个用户的邮箱，由管理员设置：
+#   smart-http-auth user email -n corp -u alice --email alice@example.com

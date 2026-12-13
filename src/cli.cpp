@@ -56,6 +56,18 @@ Options parse_args(const std::vector<std::string>& args) {
             options.groups.push_back(value_of(i, "--group"));
             continue;
         }
+        if (arg == "--email") {
+            options.email = value_of(i, "--email");
+            continue;
+        }
+        if (arg == "--unverified") {
+            options.email_unverified = true;
+            continue;
+        }
+        if (arg.rfind("--email=", 0) == 0) {
+            options.email = arg.substr(8);
+            continue;
+        }
         if (arg.rfind("--config=", 0) == 0) {
             const std::string value = arg.substr(9);
             if (value.empty()) {
@@ -95,6 +107,7 @@ std::string usage() {
         "  init-db          Create or migrate a namespace database\n"
         "  user add         Create a user (password from stdin)\n"
         "  user passwd      Change a password (password from stdin)\n"
+        "  user email       Set the mailbox used by email_otp (verified by default)\n"
         "  user list        List users\n"
         "  user disable     Disable a user\n"
         "  user enable      Enable a user\n"
@@ -105,6 +118,8 @@ std::string usage() {
         "                      (default: /etc/smart-http-auth/config.toml)\n"
         "  -n, --namespace <name>  SQL namespace to operate on\n"
         "  -u, --username <name>   User name\n"
+        "  --email <address>       Mailbox for `user email`\n"
+        "  --unverified            Keep the mailbox marked unverified\n"
         "  -g, --group <name>      Group to add (repeatable)\n"
         "  -h, --help       Show this help\n"
         "  -v, --version    Show version\n";

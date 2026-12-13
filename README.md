@@ -13,23 +13,27 @@ proxies application traffic.
 - GPL-3.0-or-later
 
 **Status: early implementation.** Working today: CLI surface (`check-config`,
-`run`, `hash-password`, `init-db`, `user add|passwd|list|disable|enable`), path
+`run`, `hash-password`, `init-db`, `user add|passwd|email|list|disable|enable`), path
 policy engine (normalization, prefix matching, inheritance, `::allow_relax`,
 ACL), TOML config loading with startup validation, example configs, Argon2id
 password hashing, SQLite/MySQL user stores with CSV/TXT/inline sources,
 server-side sessions with sliding expiry and remember-me, the HTTP listener
 (`/_auth` validation, `/auth/login`, `/auth/logout`, `/auth/health`, Basic
 credentials for `basic` sites, identity headers), TOTP step-up (enrollment with
-a password re-check, replay protection, recovery codes) and a self-service
+a password re-check, replay protection, recovery codes), e-mail one-time codes
+(`email_otp` over SMTP with a 60 second resend cooldown and five attempts) and a self-service
 account page (`/auth/manage`: password change with optional logout of other
 devices, TOTP unbinding), and ticket mode (HMAC-SHA256 ticket cookies with
 sliding renewal, exported `policy/<site>.json` snapshots and the nginx njs
 helper in `contrib/njs/smart-http-auth.js`), and `external_oauth` sites
 (authorization-code flow with mandatory PKCE S256, provider claim mapping and a
-CEL-subset `match` expression). Hot reload swaps the live service without
+CEL-subset `match` expression). PostgreSQL user and system stores share the same
+schema handling as SQLite and MySQL (`schema=` DSN option, parameter binding
+only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
 sessions, users, audit and a validated raw-config editor. Not yet implemented:
-WebAuthn, email OTP, the full CEL language.
+WebAuthn, OAuth as a factor inside mixed sites, the full CEL language, and
+metrics.
 
 ## Documentation
 

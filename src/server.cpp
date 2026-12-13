@@ -66,6 +66,19 @@ std::string html_escape(std::string_view value) {
     return out;
 }
 
+// Shows enough of the address to recognise it without printing the whole
+// mailbox on a shared screen: a***@example.com.
+std::string mask_email(std::string_view email) {
+    const std::size_t at = email.find('@');
+    if (at == std::string_view::npos || at == 0) {
+        return {};
+    }
+    std::string out(1, email.front());
+    out += "***";
+    out.append(email.substr(at));
+    return out;
+}
+
 std::string url_decode(std::string_view value) {
     std::string out;
     out.reserve(value.size());
@@ -295,6 +308,8 @@ struct MfaPageState {
     bool totp_enrolled = false;
     bool recovery_enabled = false;
     std::size_t recovery_left = 0;
+    bool email_otp_enabled = false;
+    std::string email_masked;
     std::string pending_secret;
     std::string pending_uri;
     std::vector<std::string> new_codes;
@@ -401,11 +416,31 @@ std::string mfa_page(const MfaPageState& state) {
         html += "</div>";
     }
 
+    if (state.email_otp_enabled) {
+        html += "<h2>邮件验证码</h2>";
+        if (state.email_masked.empty()) {
+            html += "<p class=\"hint\">该账号还没有绑定邮箱，请联系管理员。</p>";
+        } else {
+            html += "<p class=\"hint\">验证码会发送到 " + html_escape(state.email_masked) +
+                    "，10 分钟内有效。</p>";
+            html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"email_otp_send\">"
+                    "<button type=\"submit\">发送验证码</button></form>";
+            html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"email_otp\">"
+                    "<label for=\"email-code\">邮件中的 6 位验证码</label>"
+                    "<input id=\"email-code\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
+                    "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" "
+                    "required><button type=\"submit\">验证</button></form>";
+        }
+    }
+
     const bool any_option = (state.totp_enabled && state.totp_enrolled) ||
                             (state.totp_enabled && !state.totp_enrolled) ||
                             !state.pending_secret.empty() || !state.new_codes.empty() ||
                             (state.recovery_enabled && state.recovery_left > 0) ||
-                            (state.recovery_enabled && state.recovery_left == 0);
+                            (state.recovery_enabled && state.recovery_left == 0) ||
+                            state.email_otp_enabled;
     if (!any_option) {
         html += "<p class=\"hint\">该站点没有可用的二次验证方式，请联系管理员。</p>";
     }
@@ -928,16 +963,20 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                       secure, true));
     }
 
-    void fill_mfa_state(const config::Site& site, std::string_view db_user_id,
+    void fill_mfa_state(const config::Site& site, const users::User& user,
                         MfaPageState* state) {
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
+        state->email_otp_enabled = auth::Service::method_enabled(site, "email_otp");
+        if (state->email_otp_enabled) {
+            state->email_masked = mask_email(user.email);
+        }
         mfa::Manager* manager = service_->mfa_for(site);
         if (manager == nullptr) {
             return;
         }
-        state->totp_enrolled = manager->totp_enrolled(db_user_id);
-        state->recovery_left = manager->recovery_codes_left(db_user_id);
+        state->totp_enrolled = manager->totp_enrolled(user.id);
+        state->recovery_left = manager->recovery_codes_left(user.id);
     }
 
     http::response<http::string_body> render_mfa(const MfaPageState& state, unsigned version,
@@ -1163,7 +1202,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf;
-        fill_mfa_state(site, authz.user.id, &state);
+        fill_mfa_state(site, authz.user, &state);
         return render_mfa(state, version, secure);
     }
 
@@ -1203,7 +1242,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf_cookie;
-        fill_mfa_state(site, authz.user.id, &state);
+        fill_mfa_state(site, authz.user, &state);
 
         // Returns true when the target path is satisfied now; the caller then
         // redirects instead of rendering the page again.
@@ -1234,6 +1273,41 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             } else {
                 state.notice = "验证通过，但目标路径还需要更高的验证等级。";
             }
+        } else if (action == "email_otp_send") {
+            const auto result = service_->send_email_otp(site, cookie, base_context, now);
+            switch (result.status) {
+                case auth::EmailOtpSendResult::Status::Ok:
+                    state.notice = "验证码已发送到 " + state.email_masked + "。";
+                    break;
+                case auth::EmailOtpSendResult::Status::Cooldown:
+                    state.error = "刚刚已经发送过验证码，请检查邮箱或稍后再试。";
+                    break;
+                case auth::EmailOtpSendResult::Status::RateLimited:
+                    state.error = "发送次数过多，请稍后再试。";
+                    break;
+                case auth::EmailOtpSendResult::Status::NoEmail:
+                    state.error = "该账号还没有绑定邮箱，请联系管理员。";
+                    break;
+                case auth::EmailOtpSendResult::Status::NotConfigured:
+                    state.error = "该站点未启用邮件验证码。";
+                    break;
+                case auth::EmailOtpSendResult::Status::NoSession:
+                    return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+                case auth::EmailOtpSendResult::Status::Internal:
+                    state.error = "验证码发送失败，请联系管理员。";
+                    break;
+            }
+        } else if (action == "email_otp") {
+            const auto result = service_->step_up_email_otp(site, cookie, code, base_context, now);
+            if (result.status != auth::StepUpResult::Status::Ok) {
+                state.error = step_up_error(result.status);
+            } else if (reaches_target()) {
+                auto response = redirect_response(rd, version);
+                add_ticket_cookie(site, cookie, response, secure);
+                return response;
+            } else {
+                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+            }
         } else if (action == "enroll_totp") {
             const auto result =
                 service_->begin_totp_enrollment(site, cookie, password, base_context, now);
@@ -1253,7 +1327,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else {
-                fill_mfa_state(site, authz.user.id, &state);
+                fill_mfa_state(site, authz.user, &state);
                 if (reaches_target()) {
                     auto response = redirect_response(rd, version);
                     add_ticket_cookie(site, cookie, response, secure);
@@ -1280,7 +1354,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         if (action == "totp" || action == "recovery") {
-            fill_mfa_state(site, authz.user.id, &state);
+            fill_mfa_state(site, authz.user, &state);
         }
         return render_mfa(state, version, secure);
     }
