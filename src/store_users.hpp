@@ -36,9 +36,28 @@ class SqlUserStore final : public users::UserSource {
     db::Database& database() { return *database_; }
     const std::string& namespace_name() const { return namespace_name_; }
 
+    // Mutations. They return false when the user does not exist (create_user
+    // returns false when the username is already taken). Duplicate usernames
+    // and constraint failures raise db::Error.
+    bool create_user(const std::string& id,
+                     std::string_view username,
+                     std::string_view password_hash,
+                     const std::vector<std::string>& groups,
+                     std::int64_t now);
+    bool set_password(std::string_view username_lower,
+                      std::string_view password_hash,
+                      std::int64_t now);
+    bool set_disabled(std::string_view username_lower, bool disabled, std::int64_t now);
+    bool set_groups(std::string_view username_lower,
+                    const std::vector<std::string>& groups);
+
    private:
     users::User read_user(db::Statement& statement) const;
     std::vector<std::string> read_groups(std::string_view user_id) const;
+
+    // Callers hold mutex_.
+    std::optional<std::string> user_id_for(std::string_view username_lower) const;
+    void replace_groups(const std::string& user_id, const std::vector<std::string>& groups);
 
     mutable std::mutex mutex_;
     std::unique_ptr<db::Database> database_;

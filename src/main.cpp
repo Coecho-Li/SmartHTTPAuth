@@ -6,6 +6,7 @@
 #include "crypto.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
+#include "user_cli.hpp"
 #include "time_util.hpp"
 
 #include <pthread.h>
@@ -107,6 +108,14 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: %s\n", error.what());
             return 1;
         }
+    }
+
+    if (options.command == "init-db") {
+        return sha::run_init_db(options);
+    }
+
+    if (options.command == "user") {
+        return sha::run_user_command(options);
     }
 
     if (options.command == "run") {

@@ -8,7 +8,11 @@ namespace sha {
 
 struct Options {
     std::string command = "run";
+    std::string subcommand;  // for `user add`, `user passwd`, ...
     std::string config = "/etc/smart-http-auth/config.toml";
+    std::string namespace_name;
+    std::string username;
+    std::vector<std::string> groups;
     bool help = false;
     bool version = false;
 };

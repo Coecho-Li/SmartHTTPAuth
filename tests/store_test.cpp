@@ -182,6 +182,44 @@ void test_database_error_reporting() {
     check(threw, "bad SQL reports db::Error");
 }
 
+void test_mutations() {
+    Fixture fixture;
+    const auto store = sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+
+    check(store->create_user("u1", "Alice", "hash1", {"staff", "ops"}, 1000),
+          "create_user inserts");
+    check(!store->create_user("u2", "alice", "hash2", {}, 1000),
+          "create_user rejects a duplicate username");
+    check(store->count() == 1, "duplicate attempt did not add a user");
+
+    auto alice = store->find("ALICE");
+    check(alice.has_value() && alice->password_hash == "hash1", "created hash");
+    check(alice->groups.size() == 2 && alice->groups[0] == "ops" && alice->groups[1] == "staff",
+          "created groups");
+
+    check(store->set_password("ALICE", "hash2", 2000), "set_password updates");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->password_hash == "hash2", "password replaced");
+    check(!store->set_password("nobody", "hash", 1), "set_password reports missing users");
+
+    check(store->set_disabled("alice", true, 3000), "set_disabled updates");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->disabled, "user is disabled");
+    check(store->set_disabled("alice", false, 4000), "set_disabled re-enables");
+    alice = store->find("alice");
+    check(alice.has_value() && !alice->disabled, "user is enabled again");
+    check(!store->set_disabled("nobody", true, 1), "set_disabled reports missing users");
+
+    check(store->set_groups("Alice", {"admins"}), "set_groups replaces groups");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->groups.size() == 1 && alice->groups[0] == "admins",
+          "groups replaced");
+    check(store->set_groups("alice", {}), "set_groups clears groups");
+    alice = store->find("alice");
+    check(alice.has_value() && alice->groups.empty(), "groups cleared");
+    check(!store->set_groups("nobody", {}), "set_groups reports missing users");
+}
+
 // --- MySQL integration test ---------------------------------------------
 // Runs only when SHA_TEST_MYSQL_DSN is set, so the default test run stays
 // free of external services.
@@ -259,6 +297,19 @@ void test_mysql_store(const std::string& dsn) {
     const auto lowered = store->find("alice");
     check(lowered.has_value() && lowered->groups.size() == 3, "mysql group case is preserved");
 
+    check(store->create_user("u-carol", "Carol", "hash-carol", {"team"}, 1000),
+          "mysql create_user");
+    check(!store->create_user("u-carol2", "carol", "hash", {}, 1000),
+          "mysql create_user rejects duplicates");
+    check(store->set_password("carol", "hash-carol-2", 2000), "mysql set_password");
+    const auto carol = store->find("carol");
+    check(carol.has_value() && carol->password_hash == "hash-carol-2", "mysql password replaced");
+    check(store->set_disabled("carol", true, 3000), "mysql set_disabled");
+    check(store->set_groups("carol", {"a", "b"}), "mysql set_groups");
+    const auto carol2 = store->find("carol");
+    check(carol2.has_value() && carol2->disabled && carol2->groups.size() == 2,
+          "mysql mutations roundtrip");
+
     expect_db_error(
         [&] {
             auto database = sha::db::open_mysql(dsn);
@@ -277,6 +328,7 @@ int main() {
     test_persistence_and_idempotent_migration();
     test_newer_schema_rejected();
     test_database_error_reporting();
+    test_mutations();
 
     if (const char* dsn = std::getenv("SHA_TEST_MYSQL_DSN"); dsn != nullptr && *dsn != '\0') {
         test_mysql_store(dsn);

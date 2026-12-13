@@ -50,6 +50,7 @@ add_library(sha_core STATIC
     src/session.cpp
     src/store_system.cpp
     src/store_users.cpp
+    src/user_cli.cpp
     src/users.cpp
 )
 

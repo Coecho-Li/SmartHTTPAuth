@@ -67,9 +67,34 @@ int main() {
         check(options.command == "hash-password", "hash-password command");
     }
 
+    {
+        const auto options = parse_args(
+            {"user", "add", "-n", "corp", "-u", "alice", "-g", "staff", "-g", "ops"});
+        check(options.command == "user", "user command");
+        check(options.subcommand == "add", "user subcommand");
+        check(options.namespace_name == "corp", "--namespace value");
+        check(options.username == "alice", "--username value");
+        check(options.groups.size() == 2 && options.groups[0] == "staff" &&
+                  options.groups[1] == "ops",
+              "repeated --group values");
+    }
+
+    {
+        const auto options = parse_args({"user", "list", "--config=/tmp/e.toml"});
+        check(options.subcommand == "list", "user list subcommand");
+        check(options.config == "/tmp/e.toml", "config after subcommand");
+    }
+
     check_throws([] { parse_args({"--nope"}); }, "unknown option throws");
     check_throws([] { parse_args({"--config"}); }, "missing config value throws");
     check_throws([] { parse_args({"nonsense"}); }, "unknown command throws");
+    {
+        const auto options = parse_args({"user"});
+        check(options.command == "user" && options.subcommand.empty(),
+              "user without subcommand parses");
+    }
+    check_throws([] { parse_args({"user", "add", "-n"}); }, "missing option value throws");
+    check_throws([] { parse_args({"user", "add", "extra"}); }, "extra argument throws");
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

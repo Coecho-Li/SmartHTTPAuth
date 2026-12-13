@@ -260,6 +260,105 @@ std::size_t SqlUserStore::count() const {
     return static_cast<std::size_t>(statement->column_int(0));
 }
 
+std::optional<std::string> SqlUserStore::user_id_for(std::string_view username_lower) const {
+    auto statement = database_->prepare("SELECT id FROM users WHERE username_lower = ?");
+    statement->bind(1, users::lowercase_ascii(username_lower));
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    return statement->column_text(0);
+}
+
+void SqlUserStore::replace_groups(const std::string& user_id,
+                                  const std::vector<std::string>& groups) {
+    {
+        auto remove = database_->prepare("DELETE FROM user_groups WHERE user_id = ?");
+        remove->bind(1, user_id);
+        remove->step();
+    }
+    for (const std::string& group : groups) {
+        auto insert =
+            database_->prepare("INSERT INTO user_groups (user_id, group_name) VALUES (?, ?)");
+        insert->bind(1, user_id);
+        insert->bind(2, group);
+        insert->step();
+    }
+}
+
+bool SqlUserStore::create_user(const std::string& id,
+                               std::string_view username,
+                               std::string_view password_hash,
+                               const std::vector<std::string>& groups,
+                               std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    const std::string key = users::lowercase_ascii(username);
+    {
+        auto exists = database_->prepare("SELECT 1 FROM users WHERE username_lower = ?");
+        exists->bind(1, key);
+        if (exists->step()) {
+            return false;
+        }
+    }
+
+    db::Transaction transaction(*database_);
+    {
+        auto insert = database_->prepare(
+            "INSERT INTO users (id, username, username_lower, password_hash, email, "
+            "email_verified, disabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, NULL, 0, 0, ?, ?)");
+        insert->bind(1, id);
+        insert->bind(2, username);
+        insert->bind(3, key);
+        insert->bind(4, password_hash);
+        insert->bind(5, now);
+        insert->bind(6, now);
+        insert->step();
+    }
+    replace_groups(id, groups);
+    transaction.commit();
+    return true;
+}
+
+bool SqlUserStore::set_password(std::string_view username_lower,
+                                std::string_view password_hash,
+                                std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE users SET password_hash = ?, updated_at = ?, password_changed_at = ? "
+        "WHERE username_lower = ?");
+    statement->bind(1, password_hash);
+    statement->bind(2, now);
+    statement->bind(3, now);
+    statement->bind(4, users::lowercase_ascii(username_lower));
+    statement->step();
+    return database_->changes() > 0;
+}
+
+bool SqlUserStore::set_disabled(std::string_view username_lower, bool disabled,
+                                std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE users SET disabled = ?, updated_at = ? WHERE username_lower = ?");
+    statement->bind(1, static_cast<std::int64_t>(disabled ? 1 : 0));
+    statement->bind(2, now);
+    statement->bind(3, users::lowercase_ascii(username_lower));
+    statement->step();
+    return database_->changes() > 0;
+}
+
+bool SqlUserStore::set_groups(std::string_view username_lower,
+                              const std::vector<std::string>& groups) {
+    std::lock_guard lock(mutex_);
+    const auto id = user_id_for(username_lower);
+    if (!id.has_value()) {
+        return false;
+    }
+    db::Transaction transaction(*database_);
+    replace_groups(*id, groups);
+    transaction.commit();
+    return true;
+}
+
 std::unique_ptr<SqlUserStore> open_sqlite_user_store(const std::string& path,
                                                      const std::string& namespace_name) {
     auto database = db::open_sqlite(path);
