@@ -327,6 +327,34 @@ void parse_session(const toml::table& root, Config& config, Errors& errors) {
     }
 }
 
+void parse_ticket(const toml::table& root, Config& config, Errors& errors) {
+    const toml::table* ticket = get_table(root, "ticket", "ticket", errors);
+    if (ticket == nullptr) {
+        return;
+    }
+    if (auto key = get_string(*ticket, "key", "ticket", errors)) {
+        if (key->empty()) {
+            add(errors, "ticket.key must not be empty");
+        } else {
+            config.ticket.key_path = *key;
+        }
+    }
+    if (auto ttl = get_duration(*ticket, "ttl", "ticket", errors)) {
+        if (ttl->count() <= 0) {
+            add(errors, "ticket.ttl must be positive");
+        } else {
+            config.ticket.ttl = *ttl;
+        }
+    }
+    if (auto freshness = get_duration(*ticket, "freshness", "ticket", errors)) {
+        if (freshness->count() <= 0) {
+            add(errors, "ticket.freshness must be positive");
+        } else {
+            config.ticket.freshness = *freshness;
+        }
+    }
+}
+
 void parse_security(const toml::table& root, Config& config, Errors& errors) {
     const toml::table* security = get_table(root, "security", "security", errors);
     if (security == nullptr) {
@@ -998,6 +1026,7 @@ Config load_config(const std::string& main_path, const std::string& sites_dir_ov
 
     parse_server(root, config, errors);
     parse_session(root, config, errors);
+    parse_ticket(root, config, errors);
     parse_security(root, config, errors);
     parse_audit(root, config, errors);
     parse_smtp(root, config, errors);

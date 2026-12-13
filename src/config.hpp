@@ -116,6 +116,16 @@ struct SessionSettings {
     std::chrono::seconds slide_interval{std::chrono::seconds(60)};
 };
 
+struct TicketSettings {
+    // Signing key for ticket cookies. Defaults to <data_dir>/ticket.key.
+    std::optional<std::string> key_path;
+    // Lifetime of a freshly issued ticket; njs re-signs it while the user is
+    // active. 票据有效期，nginx njs 会在临近到期时重签。
+    std::chrono::seconds ttl{std::chrono::minutes(15)};
+    // How long a factor (password, TOTP, ...) counts as fresh.
+    std::chrono::seconds freshness{std::chrono::hours(24)};
+};
+
 struct SecuritySettings {
     int password_min_length = 8;
     bool enumeration_protection = true;
@@ -134,6 +144,7 @@ struct Config {
     SessionSettings session;
     SecuritySettings security;
     AuditSettings audit;
+    TicketSettings ticket;
     std::optional<Smtp> smtp;
     std::map<std::string, Namespace> namespaces;
     std::map<std::string, Provider> providers;

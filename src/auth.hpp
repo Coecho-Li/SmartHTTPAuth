@@ -188,6 +188,20 @@ class Service {
     // Path used for the self-service page threshold.
     static std::string manage_path(const config::Site& site);
 
+    // Signed ticket for nginx's zero-subrequest mode, or nullopt when the site
+    // uses auth_request (or the session is no longer valid).
+    std::optional<std::string> ticket_value(const config::Site& site,
+                                            std::string_view session_id,
+                                            std::int64_t now);
+
+    // Cookie that carries the ticket. Distinct from the session cookie.
+    std::string ticket_cookie_name(const config::Site& site) const;
+
+    // Creates the signing key (once) and exports every ticket site's policy
+    // snapshot below <data_dir>/policy/. Returns false and fills `error` when
+    // the files cannot be written.
+    bool export_ticket_policies(std::string* error);
+
     // Replaces the recovery codes and returns the new plaintext codes.
     RecoveryResult regenerate_recovery_codes(const config::Site& site,
                                              std::string_view session_id,
@@ -252,6 +266,11 @@ class Service {
     RateLimiter limiter_;
     std::mutex mfa_mutex_;
     std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
+    std::mutex ticket_mutex_;
+    std::optional<std::string> ticket_key_;
+
+    // Loads (or creates) the ticket signing key; callers hold ticket_mutex_.
+    const std::string& ticket_key_locked();
 };
 
 // Lowercases a Host header and strips the port.

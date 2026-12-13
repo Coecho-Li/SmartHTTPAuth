@@ -6,6 +6,7 @@
 #include "crypto.hpp"
 #include "otp.hpp"
 #include "store_users.hpp"
+#include "ticket.hpp"
 #include "time_util.hpp"
 
 #include <unistd.h>
@@ -17,6 +18,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <utility>
@@ -129,6 +132,36 @@ std::string set_cookie_value(const http::response<http::string_body>& response,
     return cookie.substr(equals + 1, semicolon == std::string::npos
                                          ? std::string::npos
                                          : semicolon - (equals + 1));
+}
+
+// Finds a named Set-Cookie among all Set-Cookie headers; returns its value.
+std::string cookie_named(const http::response<http::string_body>& response,
+                         std::string_view name) {
+    const auto range = response.base().equal_range(http::field::set_cookie);
+    for (auto it = range.first; it != range.second; ++it) {
+        const std::string value(it->value());
+        const std::size_t equals = value.find('=');
+        if (equals == std::string::npos || value.substr(0, equals) != name) {
+            continue;
+        }
+        const std::size_t semicolon = value.find(';', equals);
+        return value.substr(equals + 1, semicolon == std::string::npos
+                                            ? std::string::npos
+                                            : semicolon - equals - 1);
+    }
+    return {};
+}
+
+bool has_cookie(const http::response<http::string_body>& response, std::string_view name) {
+    const auto range = response.base().equal_range(http::field::set_cookie);
+    for (auto it = range.first; it != range.second; ++it) {
+        const std::string value(it->value());
+        const std::size_t equals = value.find('=');
+        if (equals != std::string::npos && value.substr(0, equals) == name) {
+            return true;
+        }
+    }
+    return false;
 }
 
 struct Fixture {
@@ -370,6 +403,58 @@ void test_mfa_flow() {
     worker.join();
 }
 
+void test_ticket_mode() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.sites.front().enforcement = sha::config::Enforcement::Ticket;
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    std::string error;
+    check(service.export_ticket_policies(&error), "ticket policies exported", error);
+    check(fs::exists(fixture.root / "policy" / "blog.json"), "policy snapshot written");
+
+    std::ifstream key_file(fixture.root / "ticket.key", std::ios::binary);
+    const std::string key((std::istreambuf_iterator<char>(key_file)),
+                          std::istreambuf_iterator<char>());
+    check(key.size() == 32, "ticket key is created");
+
+    sha::server::Server server(service);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    const auto page = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                           {{"Host", "blog.example"}});
+    const std::string csrf = set_cookie_value(page, "sha_csrf");
+    const auto login = send(target, http::verb::post, "/auth/login",
+                            "username=Alice&password=alice-secret&rd=%2F&csrf=" + csrf,
+                            {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(login.result() == http::status::found, "ticket site login redirects");
+
+    const std::string session = set_cookie_value(login, "sha_corp");
+    const std::string ticket = cookie_named(login, "sha_corp_t");
+    check(!session.empty(), "login still sets the session cookie");
+    check(!ticket.empty(), "login sets the ticket cookie");
+    check(ticket.rfind("v1.", 0) == 0, "ticket is versioned", ticket);
+    check(sha::ticket::verify_signature(key, ticket), "ticket signature verifies");
+
+    // The auth pages keep working with the server-side session.
+    const auto auth = send(target, http::verb::get, "/_auth", "",
+                           {{"Host", "blog.example"},
+                            {"X-Original-URI", "/private"},
+                            {"Cookie", "sha_corp=" + session}});
+    check(auth.result() == http::status::ok, "session still authorizes /_auth");
+
+    const auto logout = send(target, http::verb::get, "/auth/logout?rd=%2F", "",
+                             {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
+    check(has_cookie(logout, "sha_corp_t"), "logout clears the ticket cookie");
+    check(cookie_named(logout, "sha_corp_t").empty(), "the ticket cookie value is empty");
+
+    server.stop();
+    worker.join();
+}
+
 void test_csrf_and_open_redirect() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -522,6 +607,7 @@ int main() {
     test_basic_mode();
     test_mfa_flow();
     test_manage_page();
+    test_ticket_mode();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

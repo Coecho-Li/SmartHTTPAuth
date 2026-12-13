@@ -514,6 +514,84 @@ void test_missing_sites_dir() {
     expect_error(fixture, "sites directory not found", "missing sites dir");
 }
 
+void test_ticket_settings() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+data_dir = "/tmp/sha"
+
+[ticket]
+key = "/run/sha/ticket.key"
+ttl = "5m"
+freshness = "2h"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+enforcement = "ticket"
+methods = ["password"]
+
+[policy]
+default = 5
+)toml");
+    const auto config = fixture.load();
+    check(config.ticket.key_path.has_value() &&
+              *config.ticket.key_path == "/run/sha/ticket.key",
+          "ticket key path");
+    check(config.ticket.ttl == std::chrono::minutes(5), "ticket ttl");
+    check(config.ticket.freshness == std::chrono::hours(2), "ticket freshness");
+    check(config.sites.front().enforcement == sha::config::Enforcement::Ticket,
+          "ticket enforcement");
+}
+
+void test_bad_ticket_ttl() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[ticket]
+ttl = "0s"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 5
+)toml");
+    expect_error(fixture, "ticket.ttl must be positive", "ticket ttl must be positive");
+}
+
+void test_manage_path_must_be_absolute() {
+    Fixture fixture;
+    fixture.write_main(kBaseMain);
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+manage_path = "manage"
+
+[policy]
+default = 5
+)toml");
+    expect_error(fixture, "manage_path must be an absolute path", "relative manage_path rejected");
+}
+
 void test_empty_sites_dir() {
     Fixture fixture;
     fixture.write_main(kBaseMain);
@@ -546,6 +624,9 @@ int main() {
     test_bad_duration();
     test_missing_policy();
     test_missing_sites_dir();
+    test_ticket_settings();
+    test_bad_ticket_ttl();
+    test_manage_path_must_be_absolute();
     test_empty_sites_dir();
     test_parse_error_location();
 

@@ -2,12 +2,15 @@
 #include "auth.hpp"
 
 #include "crypto.hpp"
+#include "secret_box.hpp"
 #include "store_users.hpp"
+#include "ticket.hpp"
 #include "time_util.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -774,6 +777,92 @@ StepUpResult Service::unbind_totp(const config::Site& site,
     result.status = StepUpResult::Status::Ok;
     audit(site, &user, user.username, "mfa_unbind", "success", context, "totp", now);
     return result;
+}
+
+const std::string& Service::ticket_key_locked() {
+    if (!ticket_key_.has_value()) {
+        ticket_key_ = secret_box::load_or_create_key(ticket::key_path(config_));
+    }
+    return *ticket_key_;
+}
+
+std::string Service::ticket_cookie_name(const config::Site& site) const {
+    return ticket::cookie_name(cookie_name(site));
+}
+
+std::optional<std::string> Service::ticket_value(const config::Site& site,
+                                                 std::string_view session_id,
+                                                 std::int64_t now) {
+    if (site.enforcement != config::Enforcement::Ticket) {
+        return std::nullopt;
+    }
+    store::SessionRecord record;
+    if (sessions_->validate(session_id, now, &record) != session::Status::Valid) {
+        return std::nullopt;
+    }
+    if (record.ns != site.ns || record.user_id.empty()) {
+        return std::nullopt;
+    }
+    const auto user = source_for(site.ns).find(record.user_id);
+    if (!user.has_value()) {
+        return std::nullopt;
+    }
+
+    ticket::Payload payload;
+    payload.ns = site.ns;
+    payload.uid = record.user_id;
+    payload.uname = user->username;
+    payload.groups = user->groups;
+    payload.score = record.score;
+    payload.iat = record.auth_time;
+    payload.abs = record.absolute_exp;
+    payload.exp = now + to_ms(config_.ticket.ttl);
+    payload.fexp =
+        std::min(record.auth_time + to_ms(config_.ticket.freshness), record.absolute_exp);
+    payload.mode = std::string(config::to_string(site.mode));
+
+    std::lock_guard lock(ticket_mutex_);
+    try {
+        return ticket::sign(ticket_key_locked(), payload);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+bool Service::export_ticket_policies(std::string* error) {
+    const auto ticket_site = std::find_if(
+        config_.sites.begin(), config_.sites.end(), [](const config::Site& site) {
+            return site.enforcement == config::Enforcement::Ticket;
+        });
+    if (ticket_site == config_.sites.end()) {
+        return true;
+    }
+
+    {
+        std::lock_guard lock(ticket_mutex_);
+        try {
+            (void)ticket_key_locked();
+        } catch (const std::exception& failure) {
+            if (error != nullptr) {
+                *error = failure.what();
+            }
+            return false;
+        }
+    }
+
+    const std::filesystem::path directory =
+        std::filesystem::path(config_.server.data_dir) / "policy";
+    for (const config::Site& site : config_.sites) {
+        if (site.enforcement != config::Enforcement::Ticket) {
+            continue;
+        }
+        const std::string content = ticket::policy_json(config_, site, cookie_name(site));
+        const std::string path = (directory / (site.id + ".json")).string();
+        if (!ticket::write_policy_file(path, content, error)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool Service::logout(std::string_view session_id) {

@@ -53,6 +53,7 @@ add_library(sha_core STATIC
     src/session.cpp
     src/store_system.cpp
     src/store_users.cpp
+    src/ticket.cpp
     src/user_cli.cpp
     src/users.cpp
 )
@@ -150,4 +151,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_mfa_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME mfa COMMAND sha_mfa_test)
+
+    add_executable(sha_ticket_test tests/ticket_test.cpp)
+    target_link_libraries(sha_ticket_test PRIVATE sha_core)
+    target_compile_options(sha_ticket_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME ticket COMMAND sha_ticket_test)
 endif()

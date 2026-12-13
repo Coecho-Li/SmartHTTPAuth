@@ -833,6 +833,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                               lifetime, secure, true));
                 response.insert(http::field::set_cookie,
                                 cookie_header("sha_csrf", "", "/", 0, secure, true));
+                add_ticket_cookie(site, result.session_id, response, secure);
                 return response;
             }
             case auth::LoginStatus::RateLimited:
@@ -879,6 +880,25 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
     // `db_user_id` is the users.id column ("u-alice"), which is what the
     // factor tables reference; sessions store the login name instead.
+    // Issues (or refreshes) the nginx ticket cookie when the site uses
+    // zero-subrequest enforcement.
+    void add_ticket_cookie(const config::Site& site, std::string_view session_id,
+                           http::response<http::string_body>& response, bool secure) {
+        if (site.enforcement != config::Enforcement::Ticket) {
+            return;
+        }
+        const auto value = service_.ticket_value(site, session_id, now_ms());
+        if (!value.has_value()) {
+            return;
+        }
+        const auto lifetime = static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(service_.config().ticket.ttl)
+                .count());
+        response.insert(http::field::set_cookie,
+                        cookie_header(service_.ticket_cookie_name(site), *value, "/", lifetime,
+                                      secure, true));
+    }
+
     void fill_mfa_state(const config::Site& site, std::string_view db_user_id,
                         MfaPageState* state) {
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
@@ -1168,7 +1188,9 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else if (reaches_target()) {
-                return redirect_response(rd, version);
+                auto response = redirect_response(rd, version);
+                add_ticket_cookie(site, cookie, response, secure);
+                return response;
             } else {
                 state.notice = "验证通过，但目标路径还需要更高的验证等级。";
             }
@@ -1177,7 +1199,9 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else if (reaches_target()) {
-                return redirect_response(rd, version);
+                auto response = redirect_response(rd, version);
+                add_ticket_cookie(site, cookie, response, secure);
+                return response;
             } else {
                 state.notice = "验证通过，但目标路径还需要更高的验证等级。";
             }
@@ -1202,7 +1226,9 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             } else {
                 fill_mfa_state(site, authz.user.id, &state);
                 if (reaches_target()) {
-                    return redirect_response(rd, version);
+                    auto response = redirect_response(rd, version);
+                    add_ticket_cookie(site, cookie, response, secure);
+                    return response;
                 }
                 state.notice = "验证器绑定成功。";
             }
@@ -1328,6 +1354,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             auto response = redirect_response(rd, version);
             response.set(http::field::set_cookie,
                          cookie_header(service_.cookie_name(*site), "", "/", 0, secure, true));
+            if (site->enforcement == config::Enforcement::Ticket) {
+                response.insert(
+                    http::field::set_cookie,
+                    cookie_header(service_.ticket_cookie_name(*site), "", "/", 0, secure, true));
+            }
             return response;
         }
         return redirect_response(rd, version);

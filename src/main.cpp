@@ -129,6 +129,16 @@ int main(int argc, char** argv) {
                 sha::store::open_sqlite_system_store(
                     (std::filesystem::path(config.server.data_dir) / "system.db").string());
             sha::auth::Service service(config, system);
+
+            // ticket mode: create the signing key and the policy snapshots that
+            // nginx's njs module reads.
+            std::string ticket_error;
+            if (!service.export_ticket_policies(&ticket_error)) {
+                std::fprintf(stderr, "error: cannot export ticket policy: %s\n",
+                             ticket_error.c_str());
+                return 1;
+            }
+
             sha::server::Server server(service);
 
             // Block the termination signals in every thread and wait for them
