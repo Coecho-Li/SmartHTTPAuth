@@ -340,12 +340,23 @@ v1.<base64url(payload)>.<base64url(hmac)>
 payload: { ns, uid, uname, groups, score, fexp, iat, exp, abs, mode, provider }
 ```
 
-- 程序生成：
-  - `/var/lib/smart-http-auth/ticket.key`（0600，HA 需共享）；
-  - `/var/lib/smart-http-auth/policy/<site>.json`（路径阈值、ACL、新鲜度窗口）。
-- nginx `njs` 每次请求：验签、查过期、规范化路径、比阈值与 ACL、检查因子新鲜度；通过则放行。
-- 滑动：njs 在剩余时间不足一半时重签新票据。
-- 策略/密钥变更需要 `nginx -s reload`。
+- Cookie：`<会话 Cookie 名>_t`（如 `sha_corp_t`），与会话 Cookie 并存；`/_auth` 页面仍用会话。
+- 程序生成（启动时及热加载后）：
+  - `/var/lib/smart-http-auth/ticket.key`（32 字节随机，0600，HA 需共享；可用 `[ticket] key` 覆盖路径）；
+  - `/var/lib/smart-http-auth/policy/<site>.json`（路径阈值、ACL、身份头模板、`ttl` 与 `freshness`，毫秒）。
+- 主配置：
+
+```toml
+[ticket]
+key = "/var/lib/smart-http-auth/ticket.key"  # 可选，默认 data_dir/ticket.key
+ttl = "15m"          # 票据有效期；njs 在剩余不足一半时重签
+freshness = "24h"    # 因子新鲜度上限；超时后需重新 step-up
+```
+
+- nginx `njs`（`contrib/njs/smart-http-auth.js`）每次请求：验签、查 `exp`/`abs`/`fexp`、
+  规范化路径、比阈值与 ACL；通过则写 `$sha_user` 等变量并放行。
+- 滑动：njs 在剩余时间不足一半时重签新票据，由 header filter 发 `Set-Cookie`；续签不会延长 `abs`/`fexp`。
+- 密钥/策略通过文件 mtime 自动感知，无需重启；挂载 njs 脚本的改动仍需 `nginx -s reload`。
 - **已知代价**：改密/禁用/登出不能立即吊销已发出的票据；需要即时吊销的站点请用 `auth_request`。
 
 ## 11. 管理端与 CLI

@@ -8,6 +8,8 @@ proxies application traffic.
 - Typed user namespaces: SQLite / MySQL / PostgreSQL, CSV/TXT, single user
 - Path-based score thresholds, TOTP, WebAuthn, email OTP, recovery codes
 - Cookie-group SSO; optional zero-subrequest ticket mode verified by nginx njs
+  ([`contrib/njs/smart-http-auth.js`](contrib/njs/smart-http-auth.js),
+  [`examples/nginx/ticket.conf`](examples/nginx/ticket.conf))
 - GPL-3.0-or-later
 
 **Status: early implementation.** Working today: CLI surface (`check-config`,
@@ -20,8 +22,10 @@ server-side sessions with sliding expiry and remember-me, the HTTP listener
 credentials for `basic` sites, identity headers), TOTP step-up (enrollment with
 a password re-check, replay protection, recovery codes) and a self-service
 account page (`/auth/manage`: password change with optional logout of other
-devices, TOTP unbinding). Not yet implemented: WebAuthn, email OTP, OAuth +
-CEL, ticket issuance for nginx njs, admin console, PostgreSQL.
+devices, TOTP unbinding), and ticket mode (HMAC-SHA256 ticket cookies with
+sliding renewal, exported `policy/<site>.json` snapshots and the nginx njs
+helper in `contrib/njs/smart-http-auth.js`). Not yet implemented: WebAuthn,
+email OTP, OAuth + CEL, admin console, PostgreSQL.
 
 ## Documentation
 
