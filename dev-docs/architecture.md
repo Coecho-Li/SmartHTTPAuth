@@ -4,6 +4,7 @@
 - 日期：2026-12-13
 - 对应设计：`docs/design.md`
 - 许可证：GPL-3.0-or-later
+- 英文版：[docs/en/architecture.md](../docs/en/architecture.md)
 
 ---
 

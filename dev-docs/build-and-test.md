@@ -2,6 +2,7 @@
 
 - 版本：0.1
 - 日期：2026-12-13
+- 英文版：[docs/en/build-and-test.md](../docs/en/build-and-test.md)
 
 ---
 

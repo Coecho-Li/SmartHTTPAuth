@@ -4,6 +4,7 @@
 - 日期：2026-12-13
 - 状态：设计已对齐，尚未开始实现
 - 许可证：GPL-3.0-or-later
+- 英文版：[docs/en/design.md](en/design.md)
 
 ---
 

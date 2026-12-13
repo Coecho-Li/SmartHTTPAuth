@@ -3,6 +3,7 @@
 - 版本：0.1
 - 日期：2026-12-13
 - 状态：已与用户对齐，随实现更新
+- 英文版：[docs/en/decisions.md](../docs/en/decisions.md)
 
 ---
 

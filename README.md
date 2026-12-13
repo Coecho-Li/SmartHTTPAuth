@@ -38,10 +38,13 @@ metrics.
 
 ## Documentation
 
-- [Design](docs/design.md)
-- [Architecture](dev-docs/architecture.md)
-- [Decisions](dev-docs/decisions.md)
-- [Build and test rules](dev-docs/build-and-test.md)
+Chinese documents are the primary source; English translations live under
+`docs/en/`.
+
+- [Design](docs/design.md) ([English](docs/en/design.md))
+- [Architecture](dev-docs/architecture.md) ([English](docs/en/architecture.md))
+- [Decisions](dev-docs/decisions.md) ([English](docs/en/decisions.md))
+- [Build and test rules](dev-docs/build-and-test.md) ([English](docs/en/build-and-test.md))
 
 ## Building
 
