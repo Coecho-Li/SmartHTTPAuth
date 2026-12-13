@@ -15,15 +15,24 @@ option(SHA_BUILD_TESTS "Build tests" ON)
 
 find_package(tomlplusplus CONFIG QUIET)
 
+find_path(ARGON2_INCLUDE_DIR argon2.h)
+find_library(ARGON2_LIBRARY argon2)
+if(NOT ARGON2_LIBRARY)
+    message(FATAL_ERROR "libargon2 not found; install libargon2-dev")
+endif()
+
 add_library(sha_core STATIC
     src/cli.cpp
     src/config.cpp
+    src/crypto.cpp
     src/policy.cpp
+    src/users.cpp
 )
 
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY})
 
 if(TARGET tomlplusplus::tomlplusplus)
     target_link_libraries(sha_core PUBLIC tomlplusplus::tomlplusplus)
@@ -55,4 +64,16 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_config_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME config COMMAND sha_config_test)
+
+    add_executable(sha_crypto_test tests/crypto_test.cpp)
+    target_link_libraries(sha_crypto_test PRIVATE sha_core)
+    target_compile_options(sha_crypto_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME crypto COMMAND sha_crypto_test)
+
+    add_executable(sha_users_test tests/users_test.cpp)
+    target_link_libraries(sha_users_test PRIVATE sha_core)
+    target_compile_options(sha_users_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME users COMMAND sha_users_test)
 endif()
