@@ -126,18 +126,18 @@ class FakeSmtpServer {
         }
     }
 
-    static std::string read_line(int socket, std::string& buffer) {
+    static bool read_line(int socket, std::string& buffer, std::string* line) {
         for (;;) {
             const std::size_t end = buffer.find("\r\n");
             if (end != std::string::npos) {
-                std::string line = buffer.substr(0, end);
+                *line = buffer.substr(0, end);
                 buffer.erase(0, end + 2);
-                return line;
+                return true;
             }
             char chunk[512];
             const ssize_t count = ::recv(socket, chunk, sizeof(chunk), 0);
             if (count <= 0) {
-                return {};
+                return false;
             }
             buffer.append(chunk, static_cast<std::size_t>(count));
         }
@@ -152,23 +152,28 @@ class FakeSmtpServer {
         std::string buffer;
         bool in_data = false;
         for (;;) {
-            const std::string line = read_line(client, buffer);
-            if (line.empty()) {
+            std::string line;
+            if (!read_line(client, buffer, &line)) {
                 break;
             }
-            received_ += line;
-            received_ += '\n';
             if (in_data) {
+                // The blank line between headers and body is part of the data.
+                received_ += line;
+                received_ += '\n';
                 if (line == ".") {
                     in_data = false;
                     send_line(client, "250 2.0.0 queued");
                 }
                 continue;
             }
+            received_ += line;
+            received_ += '\n';
             if (line.rfind("EHLO", 0) == 0) {
                 send_line(client, "250-fake");
                 send_line(client, "250-AUTH PLAIN LOGIN");
                 send_line(client, "250 OK");
+            } else if (line.rfind("AUTH PLAIN", 0) == 0) {
+                send_line(client, "235 2.7.0 authenticated");
             } else if (line == "DATA") {
                 send_line(client, "354 end the data with a line containing .");
                 in_data = true;

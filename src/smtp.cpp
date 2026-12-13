@@ -9,7 +9,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-
 #include <openssl/ssl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
