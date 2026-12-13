@@ -116,10 +116,11 @@ void test_verify() {
     }
 
     {
-        std::int64_t last = 0;
+        std::int64_t last = step;
         const std::string code = sha::otp::code_at(kRfcSecret, step - 1, 6);
         check(sha::otp::verify(kRfcSecret, code, now, &last) == sha::otp::Verify::Replayed,
               "older step than last_step is a replay");
+        check(last == step, "a replayed code does not move the counter back");
     }
 }
 

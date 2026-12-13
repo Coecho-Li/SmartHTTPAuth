@@ -98,9 +98,10 @@ void test_totp_enrollment() {
     check(second.secret_base32 != enrollment.secret_base32, "re-enrollment rotates the secret");
     check(!manager.totp_enrolled("u1"), "re-enrollment is pending");
     const std::string secret2 = sha::otp::base32_decode(second.secret_base32);
-    check(!manager.confirm_totp("u1", sha::otp::code_at(secret, step + 2, 6), kNow),
+    // step + 1 stays inside the +-1 window; the old secret must not confirm.
+    check(!manager.confirm_totp("u1", sha::otp::code_at(secret, step + 1, 6), kNow),
           "old secret no longer works");
-    check(manager.confirm_totp("u1", sha::otp::code_at(secret2, step + 2, 6), kNow),
+    check(manager.confirm_totp("u1", sha::otp::code_at(secret2, step + 1, 6), kNow),
           "new secret confirms");
 }
 
