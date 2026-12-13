@@ -424,12 +424,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
         const std::string host = std::string(request[http::field::host]);
         if (!host.empty()) {
-            if (const config::Site* site = service_.site_for_host(host)) {
-                return site;
-            }
-        }
-        if (service_.config().sites.size() == 1) {
-            return &service_.config().sites.front();
+            return service_.site_for_host(host);
         }
         return nullptr;
     }
@@ -744,7 +739,11 @@ class Server::Impl {
         for (const auto& [listen, sites] : sites_for_listen) {
             auto listener = std::make_shared<Listener>();
             listener->listen = listen;
-            listener->site = sites.size() == 1 ? sites.front() : std::string();
+            // Only a socket that a site explicitly asked for identifies that
+            // site on its own; the shared global socket always uses the Host
+            // header or X-Auth-Site.
+            const bool dedicated = listen != service_.config().server.listen;
+            listener->site = dedicated && sites.size() == 1 ? sites.front() : std::string();
             if (listen.rfind("unix:", 0) == 0) {
                 bind_unix(*listener, listen.substr(5));
             } else if (listen.rfind("tcp:", 0) == 0) {

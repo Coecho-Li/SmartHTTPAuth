@@ -243,7 +243,8 @@ void test_login_flow() {
 
     // Authorized request, score reaches /private (2 >= 2).
     const auto ok = send(target, http::verb::get, "/_auth", "",
-                         {{"X-Original-URI", "/private/index.html"},
+                         {{"Host", "blog.example"},
+                          {"X-Original-URI", "/private/index.html"},
                           {"Cookie", "sha_corp=" + session}});
     check(ok.result() == http::status::ok, "session passes the threshold");
     check(header(ok, "X-Auth-User") == "Alice", "identity user header");
@@ -252,31 +253,38 @@ void test_login_flow() {
 
     // Score below /admin threshold (2 < 3).
     const auto step_up = send(target, http::verb::get, "/_auth", "",
-                              {{"X-Original-URI", "/admin"}, {"Cookie", "sha_corp=" + session}});
+                              {{"Host", "blog.example"},
+                               {"X-Original-URI", "/admin"},
+                               {"Cookie", "sha_corp=" + session}});
     check(step_up.result() == http::status::unauthorized, "higher threshold needs step-up");
 
     // ACL allows the ops group.
     const auto acl_ok = send(target, http::verb::get, "/_auth", "",
-                             {{"X-Original-URI", "/ops"}, {"Cookie", "sha_corp=" + session}});
+                             {{"Host", "blog.example"},
+                              {"X-Original-URI", "/ops"},
+                              {"Cookie", "sha_corp=" + session}});
     check(acl_ok.result() == http::status::ok, "group acl allows the ops group");
 
     // ACL denies because Alice is not in admins.
     const auto acl_denied = send(target, http::verb::get, "/_auth", "",
-                                 {{"X-Original-URI", "/staff"}, {"Cookie", "sha_corp=" + session}});
+                                 {{"Host", "blog.example"},
+                                  {"X-Original-URI", "/staff"},
+                                  {"Cookie", "sha_corp=" + session}});
     check(acl_denied.result() == http::status::forbidden, "group acl denies other groups");
 
     // No session cookie.
-    const auto anonymous =
-        send(target, http::verb::get, "/_auth", "", {{"X-Original-URI", "/private"}});
+    const auto anonymous = send(target, http::verb::get, "/_auth", "",
+                                {{"Host", "blog.example"}, {"X-Original-URI", "/private"}});
     check(anonymous.result() == http::status::unauthorized, "anonymous request needs login");
 
     // Logout revokes the session.
     const auto logout = send(target, http::verb::get, "/auth/logout?rd=%2F", "",
-                             {{"Cookie", "sha_corp=" + session}});
+                             {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
     check(logout.result() == http::status::found, "logout redirects");
     check(set_cookie_value(logout, "sha_corp").empty(), "logout clears the cookie");
     const auto after_logout = send(target, http::verb::get, "/_auth", "",
-                                   {{"X-Original-URI", "/private"},
+                                   {{"Host", "blog.example"},
+                                    {"X-Original-URI", "/private"},
                                     {"Cookie", "sha_corp=" + session}});
     check(after_logout.result() == http::status::unauthorized, "logout revokes the session");
 
