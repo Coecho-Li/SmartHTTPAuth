@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "smtp.hpp"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <cstdio>
 #include <cstdlib>
-#include <stdexcept>
+#include <exception>
 #include <string>
-#include <string_view>
-#include <thread>
+
+#include "fake_smtp.hpp"
 
 namespace {
 
@@ -28,170 +23,9 @@ void check(bool condition, const char* message, const std::string& detail = {}) 
     }
 }
 
-std::string base64_encode(std::string_view data) {
-    static constexpr char kAlphabet[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    std::size_t i = 0;
-    while (i + 3 <= data.size()) {
-        const unsigned int chunk = (static_cast<unsigned char>(data[i]) << 16) |
-                                   (static_cast<unsigned char>(data[i + 1]) << 8) |
-                                   static_cast<unsigned char>(data[i + 2]);
-        out.push_back(kAlphabet[(chunk >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(chunk >> 12) & 0x3f]);
-        out.push_back(kAlphabet[(chunk >> 6) & 0x3f]);
-        out.push_back(kAlphabet[chunk & 0x3f]);
-        i += 3;
-    }
-    if (i < data.size()) {
-        unsigned int chunk = static_cast<unsigned char>(data[i]) << 16;
-        if (i + 1 < data.size()) {
-            chunk |= static_cast<unsigned char>(data[i + 1]) << 8;
-        }
-        out.push_back(kAlphabet[(chunk >> 18) & 0x3f]);
-        out.push_back(kAlphabet[(chunk >> 12) & 0x3f]);
-        out.push_back(i + 1 < data.size() ? kAlphabet[(chunk >> 6) & 0x3f] : '=');
-        out.push_back('=');
-    }
-    return out;
-}
-
-std::string wrap(std::string_view text, std::size_t width) {
-    std::string out;
-    for (std::size_t i = 0; i < text.size(); i += width) {
-        if (!out.empty()) {
-            out.push_back('\n');
-        }
-        out.append(text.substr(i, width));
-    }
-    return out;
-}
-
-// A one-shot SMTP server on loopback. It advertises AUTH but never STARTTLS,
-// which is enough to exercise the plaintext path and the TLS guard.
-class FakeSmtpServer {
-   public:
-    FakeSmtpServer() {
-        listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (listener_ < 0) {
-            throw std::runtime_error("socket() failed");
-        }
-        const int enable = 1;
-        ::setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = 0;
-        if (::bind(listener_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-            throw std::runtime_error("bind() failed");
-        }
-        socklen_t length = sizeof(address);
-        ::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length);
-        port_ = ntohs(address.sin_port);
-        if (::listen(listener_, 1) != 0) {
-            throw std::runtime_error("listen() failed");
-        }
-        thread_ = std::thread([this] { serve(); });
-    }
-
-    ~FakeSmtpServer() {
-        ::shutdown(listener_, SHUT_RDWR);
-        ::close(listener_);
-        if (thread_.joinable()) {
-            thread_.join();
-        }
-    }
-
-    int port() const { return port_; }
-
-    // Waits for the client to disconnect and returns everything it sent.
-    const std::string& finish() {
-        if (thread_.joinable()) {
-            thread_.join();
-        }
-        return received_;
-    }
-
-   private:
-    static void send_line(int socket, const std::string& line) {
-        const std::string data = line + "\r\n";
-        std::size_t sent = 0;
-        while (sent < data.size()) {
-            const ssize_t written =
-                ::send(socket, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-            if (written <= 0) {
-                return;
-            }
-            sent += static_cast<std::size_t>(written);
-        }
-    }
-
-    static bool read_line(int socket, std::string& buffer, std::string* line) {
-        for (;;) {
-            const std::size_t end = buffer.find("\r\n");
-            if (end != std::string::npos) {
-                *line = buffer.substr(0, end);
-                buffer.erase(0, end + 2);
-                return true;
-            }
-            char chunk[512];
-            const ssize_t count = ::recv(socket, chunk, sizeof(chunk), 0);
-            if (count <= 0) {
-                return false;
-            }
-            buffer.append(chunk, static_cast<std::size_t>(count));
-        }
-    }
-
-    void serve() {
-        const int client = ::accept(listener_, nullptr, nullptr);
-        if (client < 0) {
-            return;
-        }
-        send_line(client, "220 fake ESMTP ready");
-        std::string buffer;
-        bool in_data = false;
-        for (;;) {
-            std::string line;
-            if (!read_line(client, buffer, &line)) {
-                break;
-            }
-            if (in_data) {
-                // The blank line between headers and body is part of the data.
-                received_ += line;
-                received_ += '\n';
-                if (line == ".") {
-                    in_data = false;
-                    send_line(client, "250 2.0.0 queued");
-                }
-                continue;
-            }
-            received_ += line;
-            received_ += '\n';
-            if (line.rfind("EHLO", 0) == 0) {
-                send_line(client, "250-fake");
-                send_line(client, "250-AUTH PLAIN LOGIN");
-                send_line(client, "250 OK");
-            } else if (line.rfind("AUTH PLAIN", 0) == 0) {
-                send_line(client, "235 2.7.0 authenticated");
-            } else if (line == "DATA") {
-                send_line(client, "354 end the data with a line containing .");
-                in_data = true;
-            } else if (line.rfind("QUIT", 0) == 0) {
-                send_line(client, "221 bye");
-                break;
-            } else {
-                send_line(client, "250 ok");
-            }
-        }
-        ::close(client);
-    }
-
-    int listener_ = -1;
-    int port_ = 0;
-    std::string received_;
-    std::thread thread_;
-};
+using sha::test::base64_encode;
+using sha::test::FakeSmtpServer;
+using sha::test::wrap;
 
 void test_delivery() {
     FakeSmtpServer server;

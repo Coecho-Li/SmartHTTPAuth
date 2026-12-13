@@ -3,12 +3,14 @@
 
 #include <unistd.h>
 
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
 
 #include "crypto.hpp"
+#include "fake_smtp.hpp"
 #include "otp.hpp"
 #include "store_users.hpp"
 
@@ -321,6 +323,81 @@ void test_step_up() {
           "step-up requires a session");
 }
 
+void test_email_otp() {
+    Fixture fixture;
+    sha::test::FakeSmtpServer server;
+    sha::config::Config config = fixture.make_config();
+    config.points = {{"password", 2}, {"email_otp", 5}};
+    config.sites.front().methods = {"password", "email_otp"};
+    config.server.data_dir = fixture.root.string();
+    config.smtp = sha::config::Smtp{};
+    config.smtp->host = "127.0.0.1";
+    config.smtp->port = server.port();
+    config.smtp->from = "noreply@example.com";
+    config.smtp->starttls = false;
+
+    {
+        const auto store = sha::store::open_sqlite_user_store(
+            (fixture.root / "users.db").string(), "corp");
+        check(store->set_email("alice", "alice@example.com", true, 1), "mailbox is set");
+    }
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const sha::config::Site& site = service.config().sites.front();
+    const std::int64_t now = 1'700'000'000'000;
+    const auto ctx = context("10.0.0.12");
+
+    const auto login = service.login_password(site, "alice", "alice-secret", ctx, now);
+    check(login.status == sha::auth::LoginStatus::Ok, "password login for email OTP");
+
+    const auto no_session = service.send_email_otp(site, "no-such-session", ctx, now);
+    check(no_session.status == sha::auth::EmailOtpSendResult::Status::NoSession,
+          "send requires a session");
+
+    const auto sent = service.send_email_otp(site, login.session_id, ctx, now + 1);
+    check(sent.status == sha::auth::EmailOtpSendResult::Status::Ok, "code is sent",
+          sent.detail);
+
+    const std::string raw = server.finish();
+    check(raw.find("To: <alice@example.com>\n") != std::string::npos,
+          "message goes to the user mailbox");
+    const std::string body = sha::test::decoded_body(raw);
+    std::string code;
+    for (std::size_t i = 0; i + 6 <= body.size(); ++i) {
+        const bool left_ok = i == 0 || !std::isdigit(static_cast<unsigned char>(body[i - 1]));
+        const bool right_ok = i + 6 == body.size() ||
+                              !std::isdigit(static_cast<unsigned char>(body[i + 6]));
+        if (left_ok && right_ok) {
+            bool digits = true;
+            for (std::size_t j = i; j < i + 6; ++j) {
+                digits = digits && std::isdigit(static_cast<unsigned char>(body[j]));
+            }
+            if (digits) {
+                code = body.substr(i, 6);
+                break;
+            }
+        }
+    }
+    check(code.size() == 6, "message contains a six digit code", body);
+
+    const auto cooldown = service.send_email_otp(site, login.session_id, ctx, now + 2);
+    check(cooldown.status == sha::auth::EmailOtpSendResult::Status::Cooldown,
+          "a second message inside the cooldown is refused");
+
+    const std::string wrong = code == "000000" ? "111111" : "000000";
+    const auto rejected =
+        service.step_up_email_otp(site, login.session_id, wrong, ctx, now + 3);
+    check(rejected.status == sha::auth::StepUpResult::Status::Invalid, "wrong code rejected");
+
+    const auto accepted = service.step_up_email_otp(site, login.session_id, code, ctx, now + 4);
+    check(accepted.status == sha::auth::StepUpResult::Status::Ok, "correct code accepted");
+    check(accepted.score == 7, "email OTP points are added", std::to_string(accepted.score));
+
+    const auto reused = service.step_up_email_otp(site, login.session_id, code, ctx, now + 5);
+    check(reused.status == sha::auth::StepUpResult::Status::Invalid,
+          "a used code cannot be replayed");
+}
+
 void test_password_change_and_unbind() {
     Fixture fixture;
     sha::config::Config config = fixture.make_config();
@@ -427,6 +504,7 @@ int main() {
     test_rate_limit();
     test_host_and_cookie();
     test_step_up();
+    test_email_otp();
     test_password_change_and_unbind();
 
     if (failures != 0) {
