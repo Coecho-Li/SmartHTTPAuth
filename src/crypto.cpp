@@ -247,6 +247,10 @@ std::string base64url_decode(std::string_view text) {
     return out;
 }
 
+std::string random_token(std::size_t bytes) {
+    return base64url_encode(random_bytes(bytes));
+}
+
 std::string sha256_hex(std::string_view data) {
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length = 0;
