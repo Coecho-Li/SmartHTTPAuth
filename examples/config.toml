@@ -1,0 +1,97 @@
+# SmartHTTPAuth main configuration
+# 主配置：全局设置。站点配置放在同目录的 sites.d/*.toml。
+#
+# Validate with:  smart-http-auth check-config --config /etc/smart-http-auth/config.toml
+
+[server]
+# Unix socket the reverse proxy talks to. Per-site sockets override this.
+# 反向代理连接的 Unix socket；站点自己的 listen 会覆盖它。
+listen = "unix:/run/smart-http-auth/auth.sock"
+
+# Admin console: loopback only, no authentication by design.
+# Set to "" to disable. 管理端：仅本机，无鉴权；设为空字符串即关闭。
+admin_listen = "127.0.0.1:9091"
+
+# Runtime data: sessions DB (sqlite), ticket key, exported policy files.
+# 运行数据目录：会话库、票据密钥、导出的策略文件。
+data_dir = "/var/lib/smart-http-auth"
+
+[session]
+backend = "server"        # server | stateless | hybrid
+idle = "12h"              # sliding idle timeout / 滑动空闲超时
+absolute = "7d"           # absolute lifetime / 绝对上限
+remember = "30d"          # "remember me" lifetime / 记住我
+slide_interval = "60s"    # max DB write rate for last_seen / 滑动写库节流
+
+[security]
+password_min_length = 8
+enumeration_protection = true   # do not reveal whether an account exists / 隐藏账号是否存在
+rate_limit_backend = "memory"   # memory | database
+rate_limit_attempts = 5
+rate_limit_window = "15m"
+
+[audit]
+retention = "90d"
+
+# Every factor and provider used by a site must have an explicit score.
+# No defaults: a missing value is a startup error.
+# 所有启用的因子/provider 必须显式配置分值，缺失即启动失败。
+[points]
+password = 5
+totp = 5
+webauthn = 10
+recovery = 3
+
+# Shared-cookie groups. Sites referencing the same sso_group share a cookie
+# and must belong to the same namespace.
+# 共享 Cookie 分组；同组站点必须属于同一命名空间。
+[sso.corp]
+domain = ".example.com"
+
+[namespaces.corp]
+type = "mixed"            # basic | mixed | external
+driver = "sqlite"         # sqlite | mysql | postgres
+dsn = "/var/lib/smart-http-auth/corp.db"
+password_min_length = 10
+
+[namespaces.legacy]
+type = "basic"
+driver = "csv"
+path = "/etc/smart-http-auth/legacy.csv"
+columns = { username = "login", password = "hash", groups = "roles", disabled = "off" }
+
+# Optional single-user namespace, basic mode only.
+# 可选单用户命名空间，仅 basic 模式。
+# [namespaces.solo]
+# type = "basic"
+# driver = "inline"
+#
+# [namespaces.solo.user]
+# username = "solo"
+# password_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
+# groups = ["operators"]
+
+# One external provider per instance. Referenced by external namespaces.
+# 每个实例只允许一个外部 provider，由 external 命名空间引用。
+# [oauth.providers.corp]
+# issuer = "https://idp.example.com"
+# client_id = "smart-http-auth"
+# client_secret_env = "SHA_OAUTH_CORP_SECRET"
+# scopes = ["openid", "email", "profile"]
+# points = 8
+# mode = "factor"           # factor | identity
+# allow_auto_link = false
+#
+# [namespaces.sso]
+# type = "external"
+# provider = "corp"
+
+# Required only when a site enables email_otp or email password reset.
+# 仅在启用邮件验证码或邮件重置时需要。
+# [smtp]
+# host = "smtp.example.com"
+# port = 587
+# from = "auth@example.com"
+# starttls = true
+# username_env = "SHA_SMTP_USER"
+# password_env = "SHA_SMTP_PASSWORD"

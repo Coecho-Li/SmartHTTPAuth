@@ -43,6 +43,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Check example configuration
+        run: build/smart-http-auth check-config --config examples/config.toml
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:

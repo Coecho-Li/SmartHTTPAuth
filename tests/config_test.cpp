@@ -315,6 +315,43 @@ default = 0
     expect_error(fixture, "basic mode cannot support", "basic ticket rejected");
 }
 
+void test_relax_attribute_required() {
+    Fixture fixture;
+    fixture.write_main(kBaseMain);
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[[policy.paths]]
+path = "/public"
+threshold = 0
+)toml");
+    expect_error(fixture, "allow_relax", "relax without attribute rejected");
+}
+
+void test_relax_field_rejected() {
+    Fixture fixture;
+    fixture.write_main(kBaseMain);
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[[policy.paths]]
+path = "/public"
+threshold = 0
+allow_relax = true
+)toml");
+    expect_error(fixture, "allow_relax is not a field", "relax field rejected");
+}
+
 void test_unknown_sso_group() {
     Fixture fixture;
     fixture.write_main(kBaseMain);
