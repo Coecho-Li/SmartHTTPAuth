@@ -392,7 +392,7 @@ void test_postgres_store(const std::string& base_dsn) {
 
         expect_db_error(
             [&] { insert_user(store->database(), "u3", "ALICE", "hash", "", false); },
-            "duplicate key value", "postgres duplicate username rejected");
+            "users_username_lower_key", "postgres duplicate username rejected");
 
         // Groups are case-sensitive even though usernames are not.
         add_group(store->database(), "u1", "Staff");

@@ -465,6 +465,9 @@ class PostgresDatabase final : public Database {
                         parsed.database + ": " + message);
         }
 
+        // NOTICE output is not actionable; keep the log free of DDL chatter.
+        exec("SET client_min_messages = warning");
+
         if (!parsed.schema.empty()) {
             // The schema name is validated as a plain identifier before it is
             // quoted here; it can never contain SQL syntax.

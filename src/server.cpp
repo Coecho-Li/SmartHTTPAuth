@@ -658,6 +658,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 }
                 const std::string rd =
                     safe_redirect(form_or_query(info.query, "rd").value_or("/"));
+                // An existing external session must not trigger another trip
+                // through the provider.
+                const std::string existing = session_cookie(*site, request);
+                if (!existing.empty() &&
+                    service_->authorize(*site, existing, rd, context, now_ms()).status ==
+                        auth::AuthzStatus::Allow) {
+                    return redirect_response(rd, version);
+                }
                 return redirect_response("/auth/oauth/start?rd=" + url_encode(rd), version);
             }
             if (request.method() == http::verb::get) {
