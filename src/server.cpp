@@ -400,6 +400,15 @@ std::string mfa_page(const MfaPageState& state) {
         html += "</div>";
     }
 
+    const bool any_option = (state.totp_enabled && state.totp_enrolled) ||
+                            (state.totp_enabled && !state.totp_enrolled) ||
+                            !state.pending_secret.empty() || !state.new_codes.empty() ||
+                            (state.recovery_enabled && state.recovery_left > 0) ||
+                            (state.recovery_enabled && state.recovery_left == 0);
+    if (!any_option) {
+        html += "<p class=\"hint\">该站点没有可用的二次验证方式，请联系管理员。</p>";
+    }
+
     html += "<div class=\"footer\"><a href=\"/auth/logout\">退出登录</a></div>";
     html += "</main></body></html>";
     return html;
