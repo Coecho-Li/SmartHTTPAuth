@@ -165,4 +165,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_runtime_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME runtime COMMAND sha_runtime_test)
+
+    add_executable(sha_admin_test tests/admin_test.cpp)
+    target_link_libraries(sha_admin_test PRIVATE sha_core)
+    target_compile_options(sha_admin_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME admin COMMAND sha_admin_test)
 endif()

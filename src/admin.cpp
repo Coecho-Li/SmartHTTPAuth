@@ -515,16 +515,7 @@ class Server::Impl {
 
     const std::string& bound() const { return bound_; }
 
-    void accept_next() {
-        acceptor_->async_accept([this](beast::error_code error, tcp::socket socket) {
-            if (!error) {
-                std::make_shared<Session>(std::move(socket), *this)->start();
-            }
-            if (acceptor_ && acceptor_->is_open()) {
-                accept_next();
-            }
-        });
-    }
+    void accept_next();
 
     void audit(std::string_view event, std::string_view outcome, std::string_view detail) {
         try {
@@ -609,6 +600,17 @@ class Server::Impl::Session : public std::enable_shared_from_this<Server::Impl::
     http::request<http::string_body> request_;
     std::shared_ptr<http::response<http::string_body>> response_;
 };
+
+void Server::Impl::accept_next() {
+    acceptor_->async_accept([this](beast::error_code error, tcp::socket socket) {
+        if (!error) {
+            std::make_shared<Session>(std::move(socket), *this)->start();
+        }
+        if (acceptor_ && acceptor_->is_open()) {
+            accept_next();
+        }
+    });
+}
 
 std::string Server::Impl::dashboard() {
     const auto service = manager_.service();
@@ -803,7 +805,7 @@ http::response<http::string_body> Server::Impl::handle(
     const fs::path main_path(manager_.config_path());
     const fs::path sites_dir(service->config().sites_dir);
 
-    auto* source = [&](const std::string& ns) -> store::SqlUserStore* {
+    auto source = [&](const std::string& ns) -> store::SqlUserStore* {
         auto& user_source = service->source_for(ns);
         return dynamic_cast<store::SqlUserStore*>(&user_source);
     };

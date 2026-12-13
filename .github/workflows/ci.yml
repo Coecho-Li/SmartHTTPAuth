@@ -81,4 +81,5 @@ jobs:
             build/sha_mfa_test
             build/sha_ticket_test
             build/sha_runtime_test
+            build/sha_admin_test
           if-no-files-found: error
