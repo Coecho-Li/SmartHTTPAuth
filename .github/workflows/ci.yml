@@ -39,7 +39,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev
+            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev libssl-dev
           cmake --version
           ninja --version
           g++ --version | head -n 1
@@ -72,5 +72,5 @@ jobs:
             build/sha_config_test
             build/sha_crypto_test
             build/sha_users_test
-            build/sha_store_test
+            build/sha_store_test\n            build/sha_session_test
           if-no-files-found: error

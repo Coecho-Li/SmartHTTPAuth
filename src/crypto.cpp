@@ -2,6 +2,8 @@
 #include "crypto.hpp"
 
 #include <argon2.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
 #include <sys/random.h>
 
 #include <array>
@@ -12,6 +14,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace sha::crypto {
 
@@ -35,7 +38,6 @@ std::array<std::uint8_t, kSaltLength> random_salt() {
     }
     return salt;
 }
-
 bool starts_with(std::string_view value, std::string_view prefix) {
     return value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0;
 }
@@ -149,6 +151,136 @@ bool needs_rehash(std::string_view encoded) {
     }
     return params.memory != kArgonMemoryKiB || params.time != kArgonTimeCost ||
            params.parallelism != kArgonParallelism;
+}
+
+std::string random_bytes(std::size_t count) {
+    std::string out(count, '\0');
+    std::size_t filled = 0;
+    while (filled < out.size()) {
+        const ssize_t result = ::getrandom(out.data() + filled, out.size() - filled, 0);
+        if (result < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::runtime_error("getrandom failed");
+        }
+        filled += static_cast<std::size_t>(result);
+    }
+    return out;
+}
+
+std::string base64url_encode(std::string_view data) {
+    static constexpr char kAlphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    out.reserve((data.size() + 2) / 3 * 4);
+
+    std::size_t i = 0;
+    while (i + 3 <= data.size()) {
+        const auto chunk = static_cast<std::uint32_t>(
+            (static_cast<unsigned char>(data[i]) << 16) |
+            (static_cast<unsigned char>(data[i + 1]) << 8) |
+            static_cast<unsigned char>(data[i + 2]));
+        out.push_back(kAlphabet[(chunk >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(chunk >> 12) & 0x3F]);
+        out.push_back(kAlphabet[(chunk >> 6) & 0x3F]);
+        out.push_back(kAlphabet[chunk & 0x3F]);
+        i += 3;
+    }
+
+    const std::size_t remaining = data.size() - i;
+    if (remaining == 1) {
+        const auto chunk = static_cast<std::uint32_t>(static_cast<unsigned char>(data[i]) << 16);
+        out.push_back(kAlphabet[(chunk >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(chunk >> 12) & 0x3F]);
+    } else if (remaining == 2) {
+        const auto chunk = static_cast<std::uint32_t>(
+            (static_cast<unsigned char>(data[i]) << 16) |
+            (static_cast<unsigned char>(data[i + 1]) << 8));
+        out.push_back(kAlphabet[(chunk >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(chunk >> 12) & 0x3F]);
+        out.push_back(kAlphabet[(chunk >> 6) & 0x3F]);
+    }
+    return out;
+}
+
+std::string base64url_decode(std::string_view text) {
+    const auto value_of = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') {
+            return c - 'A';
+        }
+        if (c >= 'a' && c <= 'z') {
+            return c - 'a' + 26;
+        }
+        if (c >= '0' && c <= '9') {
+            return c - '0' + 52;
+        }
+        if (c == '-') {
+            return 62;
+        }
+        if (c == '_') {
+            return 63;
+        }
+        return -1;
+    };
+
+    if (text.size() % 4 == 1) {
+        throw std::invalid_argument("base64url length is invalid");
+    }
+
+    std::string out;
+    out.reserve(text.size() / 4 * 3);
+    std::uint32_t buffer = 0;
+    int bits = 0;
+    for (const char c : text) {
+        const int value = value_of(c);
+        if (value < 0) {
+            throw std::invalid_argument("base64url contains an invalid character");
+        }
+        buffer = (buffer << 6) | static_cast<std::uint32_t>(value);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<char>((buffer >> bits) & 0xFF));
+        }
+    }
+    return out;
+}
+
+std::string sha256_hex(std::string_view data) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+
+    EVP_MD_CTX* context = EVP_MD_CTX_new();
+    if (context == nullptr) {
+        throw std::runtime_error("EVP_MD_CTX_new failed");
+    }
+    const bool ok = EVP_DigestInit_ex(context, EVP_sha256(), nullptr) == 1 &&
+                    EVP_DigestUpdate(context, data.data(), data.size()) == 1 &&
+                    EVP_DigestFinal_ex(context, digest, &length) == 1;
+    EVP_MD_CTX_free(context);
+    if (!ok) {
+        throw std::runtime_error("sha256 failed");
+    }
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(length * 2);
+    for (unsigned int i = 0; i < length; ++i) {
+        out.push_back(kHex[digest[i] >> 4]);
+        out.push_back(kHex[digest[i] & 0x0F]);
+    }
+    return out;
+}
+
+bool constant_time_equal(std::string_view left, std::string_view right) {
+    if (left.size() != right.size()) {
+        return false;
+    }
+    if (left.empty()) {
+        return true;
+    }
+    return CRYPTO_memcmp(left.data(), right.data(), left.size()) == 0;
 }
 
 }  // namespace sha::crypto

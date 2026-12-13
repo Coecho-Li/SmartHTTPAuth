@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "store_users.hpp"
 
+#include "store_common.hpp"
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,19 +12,6 @@ namespace sha::store {
 namespace {
 
 using Statements = std::vector<std::string>;
-
-Statements meta_table_statements(db::Dialect dialect) {
-    switch (dialect) {
-        case db::Dialect::Sqlite:
-        case db::Dialect::Postgres:
-            return {"CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)"};
-        case db::Dialect::Mysql:
-            return {"CREATE TABLE IF NOT EXISTS meta (name VARCHAR(64) NOT NULL, "
-                    "value TEXT NOT NULL, PRIMARY KEY (name)) "
-                    "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
-    }
-    return {};
-}
 
 // Schema DDL differs between dialects in types and index syntax only; column
 // names and semantics are shared.
@@ -191,64 +180,10 @@ Statements schema_v1_statements(db::Dialect dialect) {
     return {};
 }
 
-std::int64_t read_schema_version(db::Database& database) {
-    auto statement = database.prepare("SELECT value FROM meta WHERE name = ?");
-    statement->bind(1, "schema_version");
-    if (!statement->step()) {
-        return 0;
-    }
-    const std::string value = statement->column_text(0);
-    if (value.empty()) {
-        return 0;
-    }
-    try {
-        return std::stoll(value);
-    } catch (const std::exception&) {
-        throw db::Error("meta.schema_version is not a number: " + value);
-    }
-}
-
-void write_schema_version(db::Database& database, std::int64_t version) {
-    auto remove = database.prepare("DELETE FROM meta WHERE name = ?");
-    remove->bind(1, "schema_version");
-    remove->step();
-
-    auto insert = database.prepare("INSERT INTO meta (name, value) VALUES (?, ?)");
-    insert->bind(1, "schema_version").bind(2, std::to_string(version));
-    insert->step();
-}
-
 }  // namespace
 
 void migrate_user_schema(db::Database& database) {
-    const db::Dialect dialect = database.dialect();
-    if (dialect == db::Dialect::Postgres) {
-        throw db::Error("postgres user stores are not implemented yet");
-    }
-
-    for (const std::string& statement : meta_table_statements(dialect)) {
-        database.exec(statement);
-    }
-
-    const std::int64_t version = read_schema_version(database);
-    if (version > kUserSchemaVersion) {
-        throw db::Error("user schema version " + std::to_string(version) +
-                        " is newer than this binary supports (" +
-                        std::to_string(kUserSchemaVersion) + ")");
-    }
-    if (version >= kUserSchemaVersion) {
-        return;
-    }
-
-    // Every statement is idempotent, so a crash halfway through is repaired
-    // by the next start, which still sees the old schema version.
-    if (version < 1) {
-        const Statements statements = schema_v1_statements(dialect);
-        for (const std::string& statement : statements) {
-            database.exec(statement);
-        }
-    }
-    write_schema_version(database, kUserSchemaVersion);
+    migrate_schema(database, kUserSchemaVersion, schema_v1_statements(database.dialect()));
 }
 
 SqlUserStore::SqlUserStore(std::unique_ptr<db::Database> database, std::string namespace_name)
@@ -281,30 +216,37 @@ std::optional<users::User> SqlUserStore::find(std::string_view username_lower) c
     const std::string key = users::lowercase_ascii(username_lower);
 
     std::lock_guard lock(mutex_);
-    auto statement = database_->prepare(
-        "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
-        "FROM users WHERE username_lower = ?");
-    statement->bind(1, key);
-    if (!statement->step()) {
-        return std::nullopt;
+    users::User user;
+    {
+        auto statement = database_->prepare(
+            "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
+            "FROM users WHERE username_lower = ?");
+        statement->bind(1, key);
+        if (!statement->step()) {
+            return std::nullopt;
+        }
+        user = read_user(*statement);
     }
-
-    users::User user = read_user(*statement);
+    // The statement must be finished before another one runs on the same
+    // connection (MySQL rejects interleaved result sets).
     user.groups = read_groups(user.id);
     return user;
 }
 
 std::vector<users::User> SqlUserStore::list() const {
     std::lock_guard lock(mutex_);
-    auto statement = database_->prepare(
-        "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
-        "FROM users ORDER BY username_lower");
-
     std::vector<users::User> result;
-    while (statement->step()) {
-        users::User user = read_user(*statement);
+    {
+        auto statement = database_->prepare(
+            "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
+            "FROM users ORDER BY username_lower");
+        while (statement->step()) {
+            result.push_back(read_user(*statement));
+        }
+    }
+
+    for (users::User& user : result) {
         user.groups = read_groups(user.id);
-        result.push_back(std::move(user));
     }
     return result;
 }

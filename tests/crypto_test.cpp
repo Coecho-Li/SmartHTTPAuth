@@ -2,6 +2,7 @@
 #include "crypto.hpp"
 
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -86,6 +87,63 @@ void test_needs_rehash() {
     check(sha::crypto::needs_rehash("not a hash"), "garbage needs rehash");
 }
 
+void test_base64url() {
+    using sha::crypto::base64url_decode;
+    using sha::crypto::base64url_encode;
+
+    check(base64url_encode("") == "", "base64url of empty string");
+    check(base64url_encode("f") == "Zg", "base64url of one byte");
+    check(base64url_encode("fo") == "Zm8", "base64url of two bytes");
+    check(base64url_encode("foo") == "Zm9v", "base64url of three bytes");
+    check(base64url_encode("foobar") == "Zm9vYmFy", "base64url of six bytes");
+    check(base64url_encode("\xfb\xff") == "-_8", "base64url uses url alphabet");
+
+    const std::string random = sha::crypto::random_bytes(37);
+    check(base64url_decode(base64url_encode(random)) == random, "base64url roundtrip");
+
+    bool threw = false;
+    try {
+        (void)base64url_decode("a!");
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "base64url rejects invalid characters");
+
+    threw = false;
+    try {
+        (void)base64url_decode("abcde");
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "base64url rejects impossible length");
+}
+
+void test_sha256() {
+    check(sha::crypto::sha256_hex("") ==
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256 of empty string");
+    check(sha::crypto::sha256_hex("abc") ==
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "sha256 of abc");
+    check(sha::crypto::sha256_hex("密码").size() == 64, "sha256 of unicode is 64 hex chars");
+}
+
+void test_random() {
+    const std::string first = sha::crypto::random_bytes(32);
+    const std::string second = sha::crypto::random_bytes(32);
+    check(first.size() == 32, "random_bytes size");
+    check(first != second, "random_bytes differ");
+    check(sha::crypto::random_token().size() == 43, "random_token is 43 base64url chars");
+    check(sha::crypto::random_token(16).size() == 22, "random_token 16 bytes is 22 chars");
+}
+
+void test_constant_time_equal() {
+    check(sha::crypto::constant_time_equal("abc", "abc"), "equal strings compare equal");
+    check(!sha::crypto::constant_time_equal("abc", "abd"), "different strings differ");
+    check(!sha::crypto::constant_time_equal("abc", "abcd"), "different lengths differ");
+    check(sha::crypto::constant_time_equal("", ""), "empty strings are equal");
+}
+
 }  // namespace
 
 int main() {
@@ -94,6 +152,10 @@ int main() {
     test_unicode_and_long_passwords();
     test_unsupported_hashes();
     test_needs_rehash();
+    test_base64url();
+    test_sha256();
+    test_random();
+    test_constant_time_equal();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

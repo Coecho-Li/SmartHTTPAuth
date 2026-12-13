@@ -20,6 +20,10 @@ enum class Dialect { Sqlite, Mysql, Postgres };
 
 // Minimal SQL interface shared by every backend. Statements use `?`
 // placeholders; backends with numbered placeholders translate internally.
+//
+// A statement must be finished (fully stepped to the end, or destroyed)
+// before the next one runs on the same connection: MySQL rejects commands
+// while a result set is still open.
 class Statement {
    public:
     virtual ~Statement() = default;
@@ -51,6 +55,9 @@ class Database {
     virtual void exec(std::string_view sql) = 0;
 
     virtual std::int64_t last_insert_rowid() = 0;
+
+    // Rows changed by the most recent INSERT/UPDATE/DELETE.
+    virtual std::int64_t changes() = 0;
 
     virtual void begin() = 0;
     virtual void commit() = 0;

@@ -381,7 +381,7 @@ class MysqlDatabase final : public Database {
 
         if (mysql_real_connect(handle_, parsed.host.c_str(), parsed.user.c_str(),
                                parsed.password.c_str(), parsed.database.c_str(), parsed.port,
-                               nullptr, 0) == nullptr) {
+                               nullptr, CLIENT_FOUND_ROWS) == nullptr) {
             const std::string message = mysql_error(handle_);
             mysql_close(handle_);
             handle_ = nullptr;
@@ -430,6 +430,10 @@ class MysqlDatabase final : public Database {
 
     std::int64_t last_insert_rowid() override {
         return static_cast<std::int64_t>(mysql_insert_id(handle_));
+    }
+
+    std::int64_t changes() override {
+        return static_cast<std::int64_t>(mysql_affected_rows(handle_));
     }
 
     void begin() override { exec("START TRANSACTION"); }

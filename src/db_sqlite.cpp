@@ -137,6 +137,8 @@ class SqliteDatabase final : public Database {
 
     std::int64_t last_insert_rowid() override { return sqlite3_last_insert_rowid(handle_); }
 
+    std::int64_t changes() override { return sqlite3_changes(handle_); }
+
     void begin() override { exec("BEGIN IMMEDIATE"); }
     void commit() override { exec("COMMIT"); }
 

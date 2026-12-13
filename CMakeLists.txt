@@ -33,6 +33,8 @@ if(NOT MARIADB_LIBRARY)
     message(FATAL_ERROR "libmariadb not found; install libmariadb-dev")
 endif()
 
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
 add_library(sha_core STATIC
     src/cli.cpp
     src/config.cpp
@@ -40,6 +42,8 @@ add_library(sha_core STATIC
     src/db_mysql.cpp
     src/db_sqlite.cpp
     src/policy.cpp
+    src/session.cpp
+    src/store_system.cpp
     src/store_users.cpp
     src/users.cpp
 )
@@ -47,7 +51,7 @@ add_library(sha_core STATIC
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY})
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY} OpenSSL::Crypto)
 if(MARIADB_INCLUDE_DIR)
     target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
 endif()
@@ -100,4 +104,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_store_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME store COMMAND sha_store_test)
+
+    add_executable(sha_session_test tests/session_test.cpp)
+    target_link_libraries(sha_session_test PRIVATE sha_core)
+    target_compile_options(sha_session_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME session COMMAND sha_session_test)
 endif()
