@@ -4,9 +4,12 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -179,6 +182,92 @@ void test_database_error_reporting() {
     check(threw, "bad SQL reports db::Error");
 }
 
+// --- MySQL integration test ---------------------------------------------
+// Runs only when SHA_TEST_MYSQL_DSN is set, so the default test run stays
+// free of external services.
+
+std::vector<std::string> schema_tables() {
+    return {"users",         "user_groups",     "totp",          "webauthn_credentials",
+            "recovery_codes", "oauth_identities", "reset_tokens", "email_otp",
+            "meta"};
+}
+
+void drop_all_tables(sha::db::Database& database) {
+    for (const std::string& table : schema_tables()) {
+        database.exec("DROP TABLE IF EXISTS " + table);
+    }
+}
+
+void expect_db_error(const std::function<void()>& action, const std::string& needle,
+                     const char* what) {
+    try {
+        action();
+    } catch (const sha::db::Error& error) {
+        if (std::string(error.what()).find(needle) != std::string::npos) {
+            return;
+        }
+        check(false, what, std::string("wrong message: ") + error.what());
+        return;
+    }
+    check(false, what, "no error thrown");
+}
+
+void test_mysql_store(const std::string& dsn) {
+    sha::config::Namespace ns;
+    ns.name = "corp";
+    ns.type = sha::config::NamespaceType::Mixed;
+    ns.store = sha::config::Store::Mysql;
+    ns.dsn = dsn;
+    {
+        auto database = sha::db::open_mysql(dsn);
+        drop_all_tables(*database);
+        sha::store::migrate_user_schema(*database);
+        // Second migration must be a no-op.
+        sha::store::migrate_user_schema(*database);
+    }
+
+    const auto store = sha::store::open_user_store(ns);
+    check(store->count() == 0, "mysql store starts empty");
+    check(store->namespace_name() == "corp", "mysql namespace name");
+
+    insert_user(store->database(), "u1", "alice", "$argon2id$aaa", "alice@example.com", false);
+    add_group(store->database(), "u1", "staff");
+    add_group(store->database(), "u1", "admins");
+    insert_user(store->database(), "u2", "bob", "$argon2id$bbb", "", true);
+
+    check(store->count() == 2, "mysql two users");
+
+    const auto alice = store->find("ALICE");
+    check(alice.has_value(), "mysql alice found case-insensitively");
+    check(alice->username == "alice", "mysql display case preserved");
+    check(alice->email == "alice@example.com", "mysql email roundtrip");
+    check(alice->groups.size() == 2, "mysql group count");
+    check(alice->groups[0] == "admins" && alice->groups[1] == "staff", "mysql groups sorted");
+
+    const auto bob = store->find("bob");
+    check(bob.has_value(), "mysql bob found");
+    check(bob->disabled, "mysql disabled flag roundtrip");
+    check(bob->email.empty(), "mysql null email is empty");
+    check(bob->groups.empty(), "mysql no groups");
+
+    expect_db_error(
+        [&] { insert_user(store->database(), "u3", "ALICE", "hash", "", false); },
+        "Duplicate entry", "mysql duplicate username rejected");
+
+    // Groups are case-sensitive even though usernames are not.
+    add_group(store->database(), "u1", "Staff");
+    const auto lowered = store->find("alice");
+    check(lowered.has_value() && lowered->groups.size() == 3, "mysql group case is preserved");
+
+    expect_db_error(
+        [&] {
+            auto database = sha::db::open_mysql(dsn);
+            database->exec("UPDATE meta SET value = '99' WHERE key = 'schema_version'");
+            sha::store::migrate_user_schema(*database);
+        },
+        "newer than this binary", "mysql newer schema rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -188,6 +277,12 @@ int main() {
     test_persistence_and_idempotent_migration();
     test_newer_schema_rejected();
     test_database_error_reporting();
+
+    if (const char* dsn = std::getenv("SHA_TEST_MYSQL_DSN"); dsn != nullptr && *dsn != '\0') {
+        test_mysql_store(dsn);
+    } else {
+        std::puts("mysql tests skipped (SHA_TEST_MYSQL_DSN is not set)");
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

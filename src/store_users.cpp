@@ -3,95 +3,193 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace sha::store {
 
 namespace {
 
-// Portable across SQLite, MySQL and PostgreSQL: keep types and syntax simple.
-constexpr std::string_view kSchemaV1 = R"sql(
-CREATE TABLE IF NOT EXISTS users (
-    id                 TEXT PRIMARY KEY,
-    username           TEXT NOT NULL,
-    username_lower     TEXT NOT NULL UNIQUE,
-    password_hash      TEXT NOT NULL,
-    email              TEXT,
-    email_verified     INTEGER NOT NULL DEFAULT 0,
-    disabled           INTEGER NOT NULL DEFAULT 0,
-    created_at         INTEGER NOT NULL,
-    updated_at         INTEGER NOT NULL,
+using Statements = std::vector<std::string>;
+
+Statements meta_table_statements(db::Dialect dialect) {
+    switch (dialect) {
+        case db::Dialect::Sqlite:
+        case db::Dialect::Postgres:
+            return {"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"};
+        case db::Dialect::Mysql:
+            return {"CREATE TABLE IF NOT EXISTS meta (key VARCHAR(64) NOT NULL, "
+                    "value TEXT NOT NULL, PRIMARY KEY (key)) "
+                    "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
+    }
+    return {};
+}
+
+// Schema DDL differs between dialects in types and index syntax only; column
+// names and semantics are shared.
+Statements schema_v1_statements(db::Dialect dialect) {
+    switch (dialect) {
+        case db::Dialect::Sqlite:
+            return {
+                R"sql(CREATE TABLE IF NOT EXISTS users (
+    id                  TEXT PRIMARY KEY,
+    username            TEXT NOT NULL,
+    username_lower      TEXT NOT NULL UNIQUE,
+    password_hash       TEXT NOT NULL,
+    email               TEXT,
+    email_verified      INTEGER NOT NULL DEFAULT 0,
+    disabled            INTEGER NOT NULL DEFAULT 0,
+    created_at          INTEGER NOT NULL,
+    updated_at          INTEGER NOT NULL,
     password_changed_at INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS user_groups (
-    user_id            TEXT NOT NULL,
-    group_name         TEXT NOT NULL,
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS user_groups (
+    user_id             TEXT NOT NULL,
+    group_name          TEXT NOT NULL,
     PRIMARY KEY (user_id, group_name)
-);
-
-CREATE TABLE IF NOT EXISTS totp (
-    user_id            TEXT PRIMARY KEY,
-    secret_enc         TEXT NOT NULL,
-    digits             INTEGER NOT NULL DEFAULT 6,
-    period             INTEGER NOT NULL DEFAULT 30,
-    confirmed_at       INTEGER,
-    last_step          INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS webauthn_credentials (
-    id                 TEXT PRIMARY KEY,
-    user_id            TEXT NOT NULL,
-    rp_id              TEXT NOT NULL,
-    credential_id      TEXT NOT NULL,
-    public_key         TEXT NOT NULL,
-    sign_count         INTEGER NOT NULL DEFAULT 0,
-    transports         TEXT,
-    aaguid             TEXT,
-    label              TEXT,
-    created_at         INTEGER NOT NULL,
-    last_used_at       INTEGER,
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS totp (
+    user_id             TEXT PRIMARY KEY,
+    secret_enc          TEXT NOT NULL,
+    digits              INTEGER NOT NULL DEFAULT 6,
+    period              INTEGER NOT NULL DEFAULT 30,
+    confirmed_at        INTEGER,
+    last_step           INTEGER
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id                  TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    rp_id               TEXT NOT NULL,
+    credential_id       TEXT NOT NULL,
+    public_key          TEXT NOT NULL,
+    sign_count          INTEGER NOT NULL DEFAULT 0,
+    transports          TEXT,
+    aaguid              TEXT,
+    label               TEXT,
+    created_at          INTEGER NOT NULL,
+    last_used_at        INTEGER,
     UNIQUE (rp_id, credential_id)
-);
-
-CREATE TABLE IF NOT EXISTS recovery_codes (
-    user_id            TEXT NOT NULL,
-    code_hash          TEXT NOT NULL,
-    used_at            INTEGER,
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id             TEXT NOT NULL,
+    code_hash           TEXT NOT NULL,
+    used_at             INTEGER,
     PRIMARY KEY (user_id, code_hash)
-);
-
-CREATE TABLE IF NOT EXISTS oauth_identities (
-    id                 TEXT PRIMARY KEY,
-    user_id            TEXT NOT NULL,
-    provider           TEXT NOT NULL,
-    subject            TEXT NOT NULL,
-    email              TEXT,
-    linked_at          INTEGER NOT NULL,
-    auto_linked        INTEGER NOT NULL DEFAULT 0,
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS oauth_identities (
+    id                  TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    subject             TEXT NOT NULL,
+    email               TEXT,
+    linked_at           INTEGER NOT NULL,
+    auto_linked         INTEGER NOT NULL DEFAULT 0,
     UNIQUE (provider, subject)
-);
-
-CREATE TABLE IF NOT EXISTS reset_tokens (
-    token_hash         TEXT PRIMARY KEY,
-    user_id            TEXT NOT NULL,
-    expires_at         INTEGER NOT NULL,
-    used_at            INTEGER,
-    created_at         INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS email_otp (
-    user_id            TEXT PRIMARY KEY,
-    code_hash          TEXT NOT NULL,
-    expires_at         INTEGER NOT NULL,
-    attempts           INTEGER NOT NULL DEFAULT 0,
-    created_at         INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (username_lower);
-CREATE INDEX IF NOT EXISTS idx_user_groups_group ON user_groups (group_name);
-CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes (user_id);
-CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON reset_tokens (user_id);
-)sql";
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS reset_tokens (
+    token_hash          TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    expires_at          INTEGER NOT NULL,
+    used_at             INTEGER,
+    created_at          INTEGER NOT NULL
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS email_otp (
+    user_id             TEXT PRIMARY KEY,
+    code_hash           TEXT NOT NULL,
+    expires_at          INTEGER NOT NULL,
+    attempts            INTEGER NOT NULL DEFAULT 0,
+    created_at          INTEGER NOT NULL
+))sql",
+                "CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (username_lower)",
+                "CREATE INDEX IF NOT EXISTS idx_user_groups_group ON user_groups (group_name)",
+                "CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes (user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON reset_tokens (user_id)",
+            };
+        case db::Dialect::Mysql:
+            return {
+                R"sql(CREATE TABLE IF NOT EXISTS users (
+    id                  VARCHAR(64) NOT NULL,
+    username            VARCHAR(255) NOT NULL,
+    username_lower      VARCHAR(255) NOT NULL,
+    password_hash       VARCHAR(255) NOT NULL,
+    email               VARCHAR(320) NULL,
+    email_verified      TINYINT NOT NULL DEFAULT 0,
+    disabled            TINYINT NOT NULL DEFAULT 0,
+    created_at          BIGINT NOT NULL,
+    updated_at          BIGINT NOT NULL,
+    password_changed_at BIGINT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_users_username_lower (username_lower)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS user_groups (
+    user_id             VARCHAR(64) NOT NULL,
+    group_name          VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
+    PRIMARY KEY (user_id, group_name),
+    KEY idx_user_groups_group (group_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS totp (
+    user_id             VARCHAR(64) NOT NULL,
+    secret_enc          TEXT NOT NULL,
+    digits              INT NOT NULL DEFAULT 6,
+    period              INT NOT NULL DEFAULT 30,
+    confirmed_at        BIGINT NULL,
+    last_step           BIGINT NULL,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id                  VARCHAR(64) NOT NULL,
+    user_id             VARCHAR(64) NOT NULL,
+    rp_id               VARCHAR(255) NOT NULL,
+    credential_id       VARCHAR(255) NOT NULL,
+    public_key          TEXT NOT NULL,
+    sign_count          BIGINT NOT NULL DEFAULT 0,
+    transports          VARCHAR(255) NULL,
+    aaguid              VARCHAR(64) NULL,
+    label               VARCHAR(255) NULL,
+    created_at          BIGINT NOT NULL,
+    last_used_at        BIGINT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_webauthn_credential (rp_id, credential_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id             VARCHAR(64) NOT NULL,
+    code_hash           VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    used_at             BIGINT NULL,
+    PRIMARY KEY (user_id, code_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS oauth_identities (
+    id                  VARCHAR(64) NOT NULL,
+    user_id             VARCHAR(64) NOT NULL,
+    provider            VARCHAR(64) NOT NULL,
+    subject             VARCHAR(255) NOT NULL,
+    email               VARCHAR(320) NULL,
+    linked_at           BIGINT NOT NULL,
+    auto_linked         TINYINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_oauth_identity (provider, subject)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS reset_tokens (
+    token_hash          VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    user_id             VARCHAR(64) NOT NULL,
+    expires_at          BIGINT NOT NULL,
+    used_at             BIGINT NULL,
+    created_at          BIGINT NOT NULL,
+    PRIMARY KEY (token_hash),
+    KEY idx_reset_tokens_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+                R"sql(CREATE TABLE IF NOT EXISTS email_otp (
+    user_id             VARCHAR(64) NOT NULL,
+    code_hash           VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at          BIGINT NOT NULL,
+    attempts            INT NOT NULL DEFAULT 0,
+    created_at          BIGINT NOT NULL,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
+            };
+        case db::Dialect::Postgres:
+            return {};
+    }
+    return {};
+}
 
 std::int64_t read_schema_version(db::Database& database) {
     auto statement = database.prepare("SELECT value FROM meta WHERE key = ?");
@@ -111,17 +209,26 @@ std::int64_t read_schema_version(db::Database& database) {
 }
 
 void write_schema_version(db::Database& database, std::int64_t version) {
-    database.exec("DELETE FROM meta WHERE key = 'schema_version'");
-    auto statement = database.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
-    statement->bind(1, "schema_version").bind(2, std::to_string(version));
-    statement->step();
+    auto remove = database.prepare("DELETE FROM meta WHERE key = ?");
+    remove->bind(1, "schema_version");
+    remove->step();
+
+    auto insert = database.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+    insert->bind(1, "schema_version").bind(2, std::to_string(version));
+    insert->step();
 }
 
 }  // namespace
 
 void migrate_user_schema(db::Database& database) {
-    database.exec(
-        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    const db::Dialect dialect = database.dialect();
+    if (dialect == db::Dialect::Postgres) {
+        throw db::Error("postgres user stores are not implemented yet");
+    }
+
+    for (const std::string& statement : meta_table_statements(dialect)) {
+        database.exec(statement);
+    }
 
     const std::int64_t version = read_schema_version(database);
     if (version > kUserSchemaVersion) {
@@ -133,12 +240,15 @@ void migrate_user_schema(db::Database& database) {
         return;
     }
 
-    db::Transaction transaction(database);
+    // Every statement is idempotent, so a crash halfway through is repaired
+    // by the next start, which still sees the old schema version.
     if (version < 1) {
-        database.exec(kSchemaV1);
+        const Statements statements = schema_v1_statements(dialect);
+        for (const std::string& statement : statements) {
+            database.exec(statement);
+        }
     }
     write_schema_version(database, kUserSchemaVersion);
-    transaction.commit();
 }
 
 SqlUserStore::SqlUserStore(std::unique_ptr<db::Database> database, std::string namespace_name)
@@ -157,8 +267,8 @@ users::User SqlUserStore::read_user(db::Statement& statement) const {
 }
 
 std::vector<std::string> SqlUserStore::read_groups(std::string_view user_id) const {
-    auto statement =
-        database_->prepare("SELECT group_name FROM user_groups WHERE user_id = ? ORDER BY group_name");
+    auto statement = database_->prepare(
+        "SELECT group_name FROM user_groups WHERE user_id = ? ORDER BY group_name");
     statement->bind(1, user_id);
     std::vector<std::string> groups;
     while (statement->step()) {
@@ -213,6 +323,26 @@ std::unique_ptr<SqlUserStore> open_sqlite_user_store(const std::string& path,
     auto database = db::open_sqlite(path);
     migrate_user_schema(*database);
     return std::make_unique<SqlUserStore>(std::move(database), namespace_name);
+}
+
+std::unique_ptr<SqlUserStore> open_user_store(const config::Namespace& ns) {
+    std::unique_ptr<db::Database> database;
+    switch (ns.store) {
+        case config::Store::Sqlite:
+            database = db::open_sqlite(ns.dsn);
+            break;
+        case config::Store::Mysql:
+            database = db::open_mysql(ns.dsn);
+            break;
+        case config::Store::Postgres:
+            throw db::Error("namespace " + ns.name + ": postgres is not implemented yet");
+        case config::Store::Csv:
+        case config::Store::Txt:
+        case config::Store::Inline:
+            throw db::Error("namespace " + ns.name + " does not use an SQL store");
+    }
+    migrate_user_schema(*database);
+    return std::make_unique<SqlUserStore>(std::move(database), ns.name);
 }
 
 }  // namespace sha::store

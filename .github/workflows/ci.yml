@@ -21,12 +21,25 @@ jobs:
     name: Build and test (Debian trixie)
     runs-on: ubuntu-latest
     container: debian:trixie
+    services:
+      mysql:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: smart_http_auth_test
+          MARIADB_USER: sha_test
+          MARIADB_PASSWORD: sha_test
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     steps:
       - name: Install build dependencies
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev
+            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev
           cmake --version
           ninja --version
           g++ --version | head -n 1
@@ -41,6 +54,8 @@ jobs:
         run: cmake --build build --parallel 2
 
       - name: Test
+        env:
+          SHA_TEST_MYSQL_DSN: mysql://sha_test:sha_test@mysql:3306/smart_http_auth_test
         run: ctest --test-dir build --output-on-failure
 
       - name: Check example configuration

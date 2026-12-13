@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -9,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "config.hpp"
 #include "db.hpp"
 #include "users.hpp"
 
@@ -45,5 +47,9 @@ class SqlUserStore final : public users::UserSource {
 
 std::unique_ptr<SqlUserStore> open_sqlite_user_store(const std::string& path,
                                                      const std::string& namespace_name);
+
+// Opens the store configured for a namespace. CSV/TXT/inline namespaces are
+// handled by sha::users::make_source and are rejected here.
+std::unique_ptr<SqlUserStore> open_user_store(const config::Namespace& ns);
 
 }  // namespace sha::store

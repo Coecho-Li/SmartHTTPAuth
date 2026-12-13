@@ -27,10 +27,17 @@ if(NOT SQLITE3_LIBRARY)
     message(FATAL_ERROR "libsqlite3 not found; install libsqlite3-dev")
 endif()
 
+find_path(MARIADB_INCLUDE_DIR mysql.h PATH_SUFFIXES mariadb)
+find_library(MARIADB_LIBRARY mariadb)
+if(NOT MARIADB_LIBRARY)
+    message(FATAL_ERROR "libmariadb not found; install libmariadb-dev")
+endif()
+
 add_library(sha_core STATIC
     src/cli.cpp
     src/config.cpp
     src/crypto.cpp
+    src/db_mysql.cpp
     src/db_sqlite.cpp
     src/policy.cpp
     src/store_users.cpp
@@ -40,7 +47,10 @@ add_library(sha_core STATIC
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY})
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY})
+if(MARIADB_INCLUDE_DIR)
+    target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
+endif()
 
 if(TARGET tomlplusplus::tomlplusplus)
     target_link_libraries(sha_core PUBLIC tomlplusplus::tomlplusplus)

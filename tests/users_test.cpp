@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "users.hpp"
 
+#include "store_users.hpp"
+
 #include <unistd.h>
 
 #include <chrono>
@@ -224,14 +226,28 @@ void test_inline_source() {
     check(source->list().size() == 1, "inline list size");
 }
 
-void test_sql_not_implemented() {
+void test_sqlite_source() {
+    Fixture fixture;
     sha::config::Namespace ns;
     ns.name = "corp";
     ns.type = sha::config::NamespaceType::Mixed;
     ns.store = sha::config::Store::Sqlite;
-    ns.dsn = "/tmp/corp.db";
-    expect_source_error([&] { (void)sha::users::make_source(ns); }, "not implemented yet",
-                        "sql source reports not implemented");
+    ns.dsn = fixture.path("corp.db").string();
+
+    const auto source = sha::users::make_source(ns);
+    check(source->list().empty(), "new sqlite namespace is empty");
+    check(!source->find("alice").has_value(), "sqlite lookup on empty namespace");
+
+    auto store = sha::store::open_sqlite_user_store(ns.dsn, ns.name);
+    auto statement = store->database().prepare(
+        "INSERT INTO users (id, username, username_lower, password_hash, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, 1, 1)");
+    statement->bind(1, "u1").bind(2, "Alice").bind(3, "alice").bind(4, "$argon2id$hash");
+    statement->step();
+
+    const auto alice = source->find("ALICE");
+    check(alice.has_value(), "sqlite user found case-insensitively");
+    check(alice->username == "Alice", "sqlite display case preserved");
 }
 
 }  // namespace
@@ -244,7 +260,7 @@ int main() {
     test_csv_default_column_names();
     test_reload();
     test_inline_source();
-    test_sql_not_implemented();
+    test_sqlite_source();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

@@ -113,6 +113,8 @@ class SqliteDatabase final : public Database {
         }
     }
 
+    Dialect dialect() const override { return Dialect::Sqlite; }
+
     std::unique_ptr<Statement> prepare(std::string_view sql) override {
         sqlite3_stmt* statement = nullptr;
         const int result = sqlite3_prepare_v2(handle_, sql.data(), static_cast<int>(sql.size()),

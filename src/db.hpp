@@ -14,6 +14,10 @@ class Error : public std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// SQL dialect of a backend. Schema DDL and a few type names differ between
+// them, everything else stays portable.
+enum class Dialect { Sqlite, Mysql, Postgres };
+
 // Minimal SQL interface shared by every backend. Statements use `?`
 // placeholders; backends with numbered placeholders translate internally.
 class Statement {
@@ -39,6 +43,8 @@ class Database {
    public:
     virtual ~Database() = default;
 
+    virtual Dialect dialect() const = 0;
+
     virtual std::unique_ptr<Statement> prepare(std::string_view sql) = 0;
 
     // Runs one or more statements without parameters (DDL, PRAGMA, ...).
@@ -53,6 +59,11 @@ class Database {
 
 // Opens (and creates) a SQLite database. Throws db::Error on failure.
 std::unique_ptr<Database> open_sqlite(const std::string& path);
+
+// Opens a MySQL/MariaDB database using a DSN of the form
+//   mysql://user:password@host:port/database
+// Throws db::Error on failure.
+std::unique_ptr<Database> open_mysql(const std::string& dsn);
 
 // RAII transaction: rolls back unless commit() succeeds.
 class Transaction {

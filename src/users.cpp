@@ -9,6 +9,8 @@
 #include <sstream>
 #include <utility>
 
+#include "store_users.hpp"
+
 namespace sha::users {
 
 namespace {
@@ -413,8 +415,7 @@ std::unique_ptr<UserSource> make_source(const config::Namespace& ns) {
         case config::Store::Sqlite:
         case config::Store::Mysql:
         case config::Store::Postgres:
-            throw UserSourceError("namespace " + ns.name +
-                                  ": sql user sources are not implemented yet");
+            return store::open_user_store(ns);
     }
     throw UserSourceError("namespace " + ns.name + ": unknown store");
 }
