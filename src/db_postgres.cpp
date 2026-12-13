@@ -430,7 +430,7 @@ class PostgresStatement final : public Statement {
 
     PGresult* result_ = nullptr;
     int row_ = -1;
-
+    bool executed_ = false;
 };
 
 class PostgresDatabase final : public Database {
