@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace sha::db {
+
+class Error : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+};
+
+// Minimal SQL interface shared by every backend. Statements use `?`
+// placeholders; backends with numbered placeholders translate internally.
+class Statement {
+   public:
+    virtual ~Statement() = default;
+
+    // Bind indices are 1-based, column indices are 0-based.
+    virtual Statement& bind(int index, std::int64_t value) = 0;
+    virtual Statement& bind(int index, std::string_view value) = 0;
+    virtual Statement& bind_null(int index) = 0;
+
+    // Advances the cursor. Returns true when a row is available.
+    virtual bool step() = 0;
+
+    virtual std::int64_t column_int(int index) const = 0;
+    virtual std::string column_text(int index) const = 0;
+    virtual bool column_null(int index) const = 0;
+
+    virtual void reset() = 0;
+};
+
+class Database {
+   public:
+    virtual ~Database() = default;
+
+    virtual std::unique_ptr<Statement> prepare(std::string_view sql) = 0;
+
+    // Runs one or more statements without parameters (DDL, PRAGMA, ...).
+    virtual void exec(std::string_view sql) = 0;
+
+    virtual std::int64_t last_insert_rowid() = 0;
+
+    virtual void begin() = 0;
+    virtual void commit() = 0;
+    virtual void rollback() = 0;
+};
+
+// Opens (and creates) a SQLite database. Throws db::Error on failure.
+std::unique_ptr<Database> open_sqlite(const std::string& path);
+
+// RAII transaction: rolls back unless commit() succeeds.
+class Transaction {
+   public:
+    explicit Transaction(Database& database) : database_(database) { database_.begin(); }
+    ~Transaction() {
+        if (!finished_) {
+            try {
+                database_.rollback();
+            } catch (...) {
+            }
+        }
+    }
+
+    Transaction(const Transaction&) = delete;
+    Transaction& operator=(const Transaction&) = delete;
+
+    void commit() {
+        database_.commit();
+        finished_ = true;
+    }
+
+   private:
+    Database& database_;
+    bool finished_ = false;
+};
+
+}  // namespace sha::db
