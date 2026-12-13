@@ -15,10 +15,10 @@ Statements meta_table_statements(db::Dialect dialect) {
     switch (dialect) {
         case db::Dialect::Sqlite:
         case db::Dialect::Postgres:
-            return {"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"};
+            return {"CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)"};
         case db::Dialect::Mysql:
-            return {"CREATE TABLE IF NOT EXISTS meta (key VARCHAR(64) NOT NULL, "
-                    "value TEXT NOT NULL, PRIMARY KEY (key)) "
+            return {"CREATE TABLE IF NOT EXISTS meta (name VARCHAR(64) NOT NULL, "
+                    "value TEXT NOT NULL, PRIMARY KEY (name)) "
                     "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
     }
     return {};
@@ -192,7 +192,7 @@ Statements schema_v1_statements(db::Dialect dialect) {
 }
 
 std::int64_t read_schema_version(db::Database& database) {
-    auto statement = database.prepare("SELECT value FROM meta WHERE key = ?");
+    auto statement = database.prepare("SELECT value FROM meta WHERE name = ?");
     statement->bind(1, "schema_version");
     if (!statement->step()) {
         return 0;
@@ -209,11 +209,11 @@ std::int64_t read_schema_version(db::Database& database) {
 }
 
 void write_schema_version(db::Database& database, std::int64_t version) {
-    auto remove = database.prepare("DELETE FROM meta WHERE key = ?");
+    auto remove = database.prepare("DELETE FROM meta WHERE name = ?");
     remove->bind(1, "schema_version");
     remove->step();
 
-    auto insert = database.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+    auto insert = database.prepare("INSERT INTO meta (name, value) VALUES (?, ?)");
     insert->bind(1, "schema_version").bind(2, std::to_string(version));
     insert->step();
 }

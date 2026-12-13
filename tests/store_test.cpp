@@ -81,7 +81,7 @@ void test_empty_store() {
     check(store->list().empty(), "empty list");
     check(store->namespace_name() == "corp", "namespace name kept");
 
-    auto statement = store->database().prepare("SELECT value FROM meta WHERE key = ?");
+    auto statement = store->database().prepare("SELECT value FROM meta WHERE name = ?");
     statement->bind(1, "schema_version");
     check(statement->step(), "schema version row exists");
     check(statement->column_text(0) == std::to_string(sha::store::kUserSchemaVersion),
@@ -156,7 +156,7 @@ void test_newer_schema_rejected() {
     {
         auto database = sha::db::open_sqlite(fixture.database_path.string());
         sha::store::migrate_user_schema(*database);
-        database->exec("UPDATE meta SET value = '99' WHERE key = 'schema_version'");
+        database->exec("UPDATE meta SET value = '99' WHERE name = 'schema_version'");
     }
 
     bool threw = false;
@@ -262,7 +262,7 @@ void test_mysql_store(const std::string& dsn) {
     expect_db_error(
         [&] {
             auto database = sha::db::open_mysql(dsn);
-            database->exec("UPDATE meta SET value = '99' WHERE key = 'schema_version'");
+            database->exec("UPDATE meta SET value = '99' WHERE name = 'schema_version'");
             sha::store::migrate_user_schema(*database);
         },
         "newer than this binary", "mysql newer schema rejected");

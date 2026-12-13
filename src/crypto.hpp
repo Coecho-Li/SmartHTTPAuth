@@ -31,4 +31,21 @@ bool needs_rehash(std::string_view encoded);
 // True when verify_password can handle the encoding at all.
 bool is_supported_hash(std::string_view encoded);
 
+// Cryptographically secure random bytes. Throws std::runtime_error when the
+// kernel CSPRNG fails.
+std::string random_bytes(std::size_t count);
+
+// Random token of `bytes` entropy, base64url encoded without padding.
+std::string random_token(std::size_t bytes = 32);
+
+// Unpadded base64url. decode() throws std::invalid_argument on bad input.
+std::string base64url_encode(std::string_view data);
+std::string base64url_decode(std::string_view text);
+
+// Lowercase hex SHA-256 digest.
+std::string sha256_hex(std::string_view data);
+
+// Comparison whose running time does not depend on where the inputs differ.
+bool constant_time_equal(std::string_view left, std::string_view right);
+
 }  // namespace sha::crypto
