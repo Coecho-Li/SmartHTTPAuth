@@ -908,6 +908,7 @@ std::optional<std::string> Service::ticket_value(const config::Site& site,
             payload.uname = record.user_id;
         }
         payload.groups = oauth::claim_string_list(claims, provider.claim_groups);
+        payload.provider = provider.name;
     } else {
         const auto user = source_for(site.ns).find(record.user_id);
         if (!user.has_value()) {

@@ -7,6 +7,7 @@
 #include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
+#include "ticket.hpp"
 #include "time_util.hpp"
 
 #include <unistd.h>
@@ -18,6 +19,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <filesystem>
@@ -509,6 +511,64 @@ void test_bad_provider_response() {
           "a userinfo document without sub fails", login.detail);
 }
 
+void test_external_ticket() {
+    FakeProvider provider;
+    Fixture fixture(provider.port);
+    fixture.config.sites.front().enforcement = sha::config::Enforcement::Ticket;
+    provider.expected_redirect = "http://127.0.0.1:9999/auth/oauth/callback";
+
+    sha::auth::Service service(fixture.config, fixture.system);
+    const auto& site = service.config().sites.front();
+    const auto start = service.begin_external_login(site, "/", sha::now_ms());
+    const std::string query = start.url.substr(start.url.find('?') + 1);
+    const std::string state = query_value(query, "state");
+    provider.challenge = query_value(query, "code_challenge");
+
+    sha::auth::RequestContext context;
+    const auto login = service.complete_external_login(
+        "good-code", state, start.state_cookie, context, sha::now_ms());
+    check(login.status == sha::auth::ExternalLoginResult::Status::Ok,
+          "ticket login completes", login.detail);
+
+    const auto ticket = service.ticket_value(site, login.session_id, sha::now_ms());
+    check(ticket.has_value(), "an external session gets a ticket");
+    if (!ticket.has_value()) {
+        return;
+    }
+
+    // v1.<payload>.<mac>: decode the payload and check the external claims.
+    const std::size_t first = ticket->find('.');
+    const std::size_t second = ticket->find('.', first + 1);
+    check(first == 2 && second != std::string::npos, "the ticket has three parts");
+    const auto payload =
+        sha::json::Value::parse(sha::crypto::base64url_decode(
+            std::string_view(*ticket).substr(first + 1, second - first - 1)));
+    check(sha::oauth::claim_string(payload, "ns") == "sso", "ticket namespace");
+    check(sha::oauth::claim_string(payload, "uid") == "42", "ticket subject");
+    check(sha::oauth::claim_string(payload, "uname") == "alice", "ticket username claim");
+    check(sha::oauth::claim_string(payload, "mode") == "external_oauth", "ticket mode");
+    check(sha::oauth::claim_string(payload, "provider") == "corp", "ticket provider");
+    check(sha::oauth::claim_string_list(payload, "groups").size() == 2, "ticket groups");
+    check(payload.find("score") != nullptr && payload.find("score")->as_number() == 0,
+          "external tickets carry score 0");
+
+    std::ifstream key_file(sha::ticket::key_path(fixture.config), std::ios::binary);
+    const std::string key((std::istreambuf_iterator<char>(key_file)),
+                          std::istreambuf_iterator<char>());
+    check(!key.empty(), "the ticket key exists");
+    check(sha::ticket::verify_signature(key, *ticket), "the ticket signature verifies");
+
+    std::string error;
+    check(service.export_ticket_policies(&error), "the policy snapshot is exported", error);
+    std::ifstream policy_file(
+        (fixture.root / "policy" / "portal.json").string(), std::ios::binary);
+    const std::string policy_text((std::istreambuf_iterator<char>(policy_file)),
+                                  std::istreambuf_iterator<char>());
+    const auto policy = sha::json::Value::parse(policy_text);
+    check(policy.find("default") != nullptr && policy.find("default")->as_number() == 0,
+          "the exported policy does not enforce thresholds", policy_text);
+}
+
 void test_http_routes() {
     FakeProvider provider;
     Fixture fixture(provider.port);
@@ -573,6 +633,7 @@ int main() {
     test_login_flow();
     test_match_denial();
     test_bad_provider_response();
+    test_external_ticket();
     test_http_routes();
 
     if (failures != 0) {
