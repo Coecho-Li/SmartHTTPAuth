@@ -10,7 +10,10 @@ proxies application traffic.
 - Cookie-group SSO; optional zero-subrequest ticket mode verified by nginx njs
 - GPL-3.0-or-later
 
-**Status: skeleton.** Only the CLI surface and CI exist right now.
+**Status: early implementation.** Working today: CLI surface, path policy engine
+(normalization, prefix matching, inheritance, `::allow_relax`, ACL), TOML config
+loading with startup validation, example configs. Not yet implemented: storage,
+login flows, MFA, sessions, OAuth, ticket issuance, admin console.
 
 ## Documentation
 
