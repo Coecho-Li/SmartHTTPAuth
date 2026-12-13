@@ -489,7 +489,7 @@ StepUpResult Service::step_up_totp(const config::Site& site,
         return result;
     }
 
-    switch (manager->verify_totp(record.user_id, code, now)) {
+    switch (manager->verify_totp(user.id, code, now)) {
         case mfa::TotpStatus::Ok:
             break;
         case mfa::TotpStatus::Replayed:
@@ -546,7 +546,7 @@ StepUpResult Service::step_up_recovery(const config::Site& site,
         return result;
     }
 
-    if (!manager->consume_recovery_code(record.user_id, code, now)) {
+    if (!manager->consume_recovery_code(user.id, code, now)) {
         limiter_.record_failure(key, now);
         audit(site, &user, user.username, "step_up", "failure", context, "bad recovery code",
               now);
@@ -620,7 +620,7 @@ StepUpResult Service::confirm_totp_enrollment(const config::Site& site,
         return result;
     }
 
-    if (!manager->confirm_totp(record.user_id, code, now)) {
+    if (!manager->confirm_totp(user.id, code, now)) {
         audit(site, &user, user.username, "mfa_enroll", "failure", context, "bad code", now);
         result.status = StepUpResult::Status::Invalid;
         result.detail = "wrong code";
@@ -660,7 +660,7 @@ RecoveryResult Service::regenerate_recovery_codes(const config::Site& site,
     }
 
     try {
-        result.codes = manager->regenerate_recovery_codes(record.user_id, now);
+        result.codes = manager->regenerate_recovery_codes(user.id, now);
     } catch (const std::exception& error) {
         result.status = RecoveryResult::Status::Internal;
         result.detail = error.what();
@@ -726,6 +726,7 @@ PasswordChangeResult Service::change_password(const config::Site& site,
         return result;
     }
 
+    // Session rows carry the lowercased login name.
     if (logout_others) {
         result.revoked_sessions = sessions_->revoke_user(user.username_lower, session_id);
     }
@@ -760,7 +761,7 @@ StepUpResult Service::unbind_totp(const config::Site& site,
         return result;
     }
 
-    manager->unbind_totp(record.user_id);
+    manager->unbind_totp(user.id);
 
     std::vector<std::string> factors = split_factors(record.factors);
     factors.erase(std::remove(factors.begin(), factors.end(), "totp"), factors.end());

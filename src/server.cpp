@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <map>
 #include <filesystem>
 #include <memory>
@@ -876,7 +877,9 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         return "服务器内部错误";
     }
 
-    void fill_mfa_state(const config::Site& site, std::string_view user_id,
+    // `db_user_id` is the users.id column ("u-alice"), which is what the
+    // factor tables reference; sessions store the login name instead.
+    void fill_mfa_state(const config::Site& site, std::string_view db_user_id,
                         MfaPageState* state) {
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
@@ -884,8 +887,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (manager == nullptr) {
             return;
         }
-        state->totp_enrolled = manager->totp_enrolled(user_id);
-        state->recovery_left = manager->recovery_codes_left(user_id);
+        state->totp_enrolled = manager->totp_enrolled(db_user_id);
+        state->recovery_left = manager->recovery_codes_left(db_user_id);
     }
 
     http::response<http::string_body> render_mfa(const MfaPageState& state, unsigned version,
@@ -909,8 +912,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
         mfa::Manager* manager = service_.mfa_for(site);
         if (manager != nullptr) {
-            state->totp_enrolled = manager->totp_enrolled(authz.session.user_id);
-            state->recovery_left = manager->recovery_codes_left(authz.session.user_id);
+            state->totp_enrolled = manager->totp_enrolled(authz.user.id);
+            state->recovery_left = manager->recovery_codes_left(authz.user.id);
         }
     }
 
@@ -952,6 +955,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                          : http::status::bad_request,
                                      version, "forbidden", "text/plain; charset=utf-8");
             }
+            // A valid session below the threshold needs another factor first.
+            if (!authz.session.id.empty()) {
+                return redirect_response("/auth/mfa?rd=" +
+                                             url_encode(auth::Service::manage_path(site)),
+                                         version);
+            }
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
         }
 
@@ -987,7 +996,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const auto before = service_.authorize(site, cookie, auth::Service::manage_path(site),
                                                base_context, now_ms());
         if (before.status != auth::AuthzStatus::Allow) {
-            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+            return redirect_response(
+                before.session.id.empty()
+                    ? "/auth/login?rd=" + url_encode(rd)
+                    : "/auth/mfa?rd=" + url_encode(auth::Service::manage_path(site)),
+                version);
         }
 
         const std::string action = form_field(form, "action").value_or(std::string{});
@@ -1101,7 +1114,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf;
-        fill_mfa_state(site, authz.session.user_id, &state);
+        fill_mfa_state(site, authz.user.id, &state);
         return render_mfa(state, version, secure);
     }
 
@@ -1141,7 +1154,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf_cookie;
-        fill_mfa_state(site, authz.session.user_id, &state);
+        fill_mfa_state(site, authz.user.id, &state);
 
         // Returns true when the target path is satisfied now; the caller then
         // redirects instead of rendering the page again.
@@ -1187,7 +1200,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else {
-                fill_mfa_state(site, authz.session.user_id, &state);
+                fill_mfa_state(site, authz.user.id, &state);
                 if (reaches_target()) {
                     return redirect_response(rd, version);
                 }
@@ -1212,7 +1225,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         if (action == "totp" || action == "recovery") {
-            fill_mfa_state(site, authz.session.user_id, &state);
+            fill_mfa_state(site, authz.user.id, &state);
         }
         return render_mfa(state, version, secure);
     }

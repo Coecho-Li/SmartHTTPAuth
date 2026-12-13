@@ -750,7 +750,11 @@ Site parse_site(const toml::table& table, const std::string& file, Errors& error
         }
     }
     if (auto manage = get_string(table, "manage_path", where, errors)) {
-        site.manage_path = *manage;
+        if (manage->empty() || manage->front() != '/') {
+            add(errors, where + ".manage_path must be an absolute path");
+        } else {
+            site.manage_path = *manage;
+        }
     }
     if (auto methods = get_string_array(table, "methods", where, errors)) {
         site.methods = *methods;
@@ -848,6 +852,15 @@ void validate(Config& config, Errors& errors) {
                     if (method == "email_otp" && !config.smtp.has_value()) {
                         add(errors, "site " + site.id +
                                         " enables email_otp but [smtp] is not configured");
+                    }
+                    // Every second factor stores secret material beside the
+                    // database, so a data directory is required.
+                    const bool needs_data_dir =
+                        method == "totp" || method == "recovery" || method == "webauthn" ||
+                        method == "email_otp";
+                    if (needs_data_dir && config.server.data_dir.empty()) {
+                        add(errors, "site " + site.id + " enables " + method +
+                                        " but server.data_dir is not configured");
                     }
                 }
                 break;
