@@ -44,8 +44,10 @@ add_library(sha_core STATIC
     src/crypto.cpp
     src/db_mysql.cpp
     src/db_sqlite.cpp
+    src/otp.cpp
     src/policy.cpp
     src/rate_limit.cpp
+    src/secret_box.cpp
     src/server.cpp
     src/session.cpp
     src/store_system.cpp
@@ -129,4 +131,16 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_server_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME server COMMAND sha_server_test)
+
+    add_executable(sha_otp_test tests/otp_test.cpp)
+    target_link_libraries(sha_otp_test PRIVATE sha_core)
+    target_compile_options(sha_otp_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME otp COMMAND sha_otp_test)
+
+    add_executable(sha_secret_box_test tests/secret_box_test.cpp)
+    target_link_libraries(sha_secret_box_test PRIVATE sha_core)
+    target_compile_options(sha_secret_box_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME secret_box COMMAND sha_secret_box_test)
 endif()

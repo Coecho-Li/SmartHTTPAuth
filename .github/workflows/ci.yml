@@ -76,4 +76,6 @@ jobs:
             build/sha_session_test
             build/sha_auth_test
             build/sha_server_test
+            build/sha_otp_test
+            build/sha_secret_box_test
           if-no-files-found: error
