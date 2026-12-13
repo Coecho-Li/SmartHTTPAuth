@@ -38,6 +38,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 
 add_library(sha_core STATIC
+    src/admin.cpp
     src/auth.cpp
     src/cli.cpp
     src/config.cpp

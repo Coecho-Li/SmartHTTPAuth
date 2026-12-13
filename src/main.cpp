@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "admin.hpp"
 #include "cli.hpp"
 #include "config.hpp"
 
@@ -129,12 +130,24 @@ int main(int argc, char** argv) {
             sha::server::Server server(manager);
 
             // Block the termination signals in every thread and wait for them
-            // synchronously, so shutdown never runs in a signal handler.
+            // synchronously, so shutdown never runs in a signal handler. This
+            // must happen before any worker thread starts.
             sigset_t signals;
             sigemptyset(&signals);
             sigaddset(&signals, SIGINT);
             sigaddset(&signals, SIGTERM);
             pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+
+            // Loopback-only management console (no authentication by design).
+            std::unique_ptr<sha::admin::Server> admin;
+            std::thread admin_worker;
+            if (config.server.admin_listen.has_value()) {
+                admin = std::make_unique<sha::admin::Server>(
+                    manager, *config.server.admin_listen);
+                admin_worker = std::thread([&admin] { admin->run(); });
+                std::fprintf(stderr, "admin console: http://%s/ (no authentication)\n",
+                             admin->bound().c_str());
+            }
 
             std::thread worker([&] { server.run(); });
 
@@ -163,6 +176,10 @@ int main(int argc, char** argv) {
             int received = 0;
             sigwait(&signals, &received);
 
+            if (admin) {
+                admin->stop();
+                admin_worker.join();
+            }
             server.stop();
             worker.join();
             janitor.request_stop();
