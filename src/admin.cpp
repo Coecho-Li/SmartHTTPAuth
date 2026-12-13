@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -222,7 +223,7 @@ http::response<http::string_body> make_response(http::status status, unsigned ve
     http::response<http::string_body> response{status, version};
     response.set(http::field::content_type, content_type);
     response.set(http::field::server, "smart-http-auth-admin");
-    response.set(http::field::x_frame_options, "DENY");
+    response.set("X-Frame-Options", "DENY");
     response.set("Content-Security-Policy",
                  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
     response.set(http::field::cache_control, "no-store");
