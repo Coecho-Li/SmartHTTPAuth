@@ -730,31 +730,19 @@ class Server::Impl {
 
     void bind_listeners() {
         // The global listener always exists; per-site listeners add their own
-        // sockets. A listen string shared by several sites resolves by host.
-        std::map<std::string, std::string> sites_for_listen;
-        std::vector<std::string> order;
-
-        const std::string global = service_.config().server.listen;
-        order.push_back(global);
-        sites_for_listen[global] = "";
+        // sockets. A listen string used by exactly one site identifies that
+        // site; otherwise requests resolve by the Host header.
+        std::map<std::string, std::vector<std::string>> sites_for_listen;
+        sites_for_listen[service_.config().server.listen];
 
         for (const config::Site& site : service_.config().sites) {
-            if (!site.listen.has_value() || *site.listen == global) {
-                continue;
-            }
-            const std::string listen = *site.listen;
-            if (sites_for_listen.find(listen) == sites_for_listen.end()) {
-                sites_for_listen[listen] = site.id;
-                order.push_back(listen);
-            } else {
-                sites_for_listen[listen].clear();  // ambiguous: use the Host header
-            }
+            sites_for_listen[site_listen(service_.config(), site)].push_back(site.id);
         }
 
-        for (const std::string& listen : order) {
+        for (const auto& [listen, sites] : sites_for_listen) {
             auto listener = std::make_shared<Listener>();
             listener->listen = listen;
-            listener->site = sites_for_listen[listen];
+            listener->site = sites.size() == 1 ? sites.front() : std::string();
             if (listen.rfind("unix:", 0) == 0) {
                 bind_unix(*listener, listen.substr(5));
             } else if (listen.rfind("tcp:", 0) == 0) {

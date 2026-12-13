@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -95,8 +96,9 @@ int main(int argc, char** argv) {
             std::error_code error;
             std::filesystem::create_directories(config.server.data_dir, error);
 
-            auto system = sha::store::open_sqlite_system_store(
-                (std::filesystem::path(config.server.data_dir) / "system.db").string());
+            std::shared_ptr<sha::store::SystemStore> system =
+                sha::store::open_sqlite_system_store(
+                    (std::filesystem::path(config.server.data_dir) / "system.db").string());
             sha::auth::Service service(config, system);
             sha::server::Server server(service);
 
