@@ -39,7 +39,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev libssl-dev libboost-dev
+            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev libpq-dev libssl-dev libboost-dev
           cmake --version
           ninja --version
           g++ --version | head -n 1

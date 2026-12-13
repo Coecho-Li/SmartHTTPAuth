@@ -33,6 +33,12 @@ if(NOT MARIADB_LIBRARY)
     message(FATAL_ERROR "libmariadb not found; install libmariadb-dev")
 endif()
 
+find_path(POSTGRES_INCLUDE_DIR libpq-fe.h)
+find_library(POSTGRES_LIBRARY pq)
+if(NOT POSTGRES_LIBRARY)
+    message(FATAL_ERROR "libpq not found; install libpq-dev")
+endif()
+
 find_package(Boost 1.74 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
 find_package(Threads REQUIRED)
@@ -44,6 +50,7 @@ add_library(sha_core STATIC
     src/config.cpp
     src/crypto.cpp
     src/db_mysql.cpp
+    src/db_postgres.cpp
     src/db_sqlite.cpp
     src/expression.cpp
     src/http_client.cpp
@@ -68,9 +75,12 @@ target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY}
-    OpenSSL::Crypto OpenSSL::SSL Boost::headers Threads::Threads)
+    ${POSTGRES_LIBRARY} OpenSSL::Crypto OpenSSL::SSL Boost::headers Threads::Threads)
 if(MARIADB_INCLUDE_DIR)
     target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
+endif()
+if(POSTGRES_INCLUDE_DIR)
+    target_include_directories(sha_core PRIVATE ${POSTGRES_INCLUDE_DIR})
 endif()
 
 if(TARGET tomlplusplus::tomlplusplus)

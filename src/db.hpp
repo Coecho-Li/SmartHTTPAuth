@@ -72,6 +72,13 @@ std::unique_ptr<Database> open_sqlite(const std::string& path);
 // Throws db::Error on failure.
 std::unique_ptr<Database> open_mysql(const std::string& dsn);
 
+// Opens a PostgreSQL database using a DSN of the form
+//   postgres://user:password@host:port/database?schema=name&sslmode=prefer
+// `schema`, when present, is validated as a plain identifier and becomes the
+// session search_path; `create_schema=1` creates it first.
+// Throws db::Error on failure.
+std::unique_ptr<Database> open_postgres(const std::string& dsn);
+
 // RAII transaction: rolls back unless commit() succeeds.
 class Transaction {
    public:

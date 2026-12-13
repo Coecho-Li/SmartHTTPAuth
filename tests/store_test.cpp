@@ -3,6 +3,7 @@
 
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -319,6 +320,113 @@ void test_mysql_store(const std::string& dsn) {
         "newer than this binary", "mysql newer schema rejected");
 }
 
+// --- PostgreSQL integration test ----------------------------------------
+// Runs only when SHA_TEST_PG_DSN is set. The test works in a throwaway
+// schema so it can never touch objects owned by somebody else on a shared
+// server. Only that generated schema is dropped at the end.
+
+std::string postgres_with_schema(const std::string& base_dsn, const std::string& schema) {
+    std::string dsn = base_dsn;
+    dsn += base_dsn.find('?') == std::string::npos ? "?" : "&";
+    dsn += "schema=" + schema + "&create_schema=1";
+    return dsn;
+}
+
+void test_postgres_store(const std::string& base_dsn) {
+    const std::string schema =
+        "sha_test_" + std::to_string(::getpid()) + "_" +
+        std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count());
+    const std::string dsn = postgres_with_schema(base_dsn, schema);
+
+    // Drop only the schema this run created; never `public` or anything else.
+    const auto cleanup = [&] {
+        try {
+            auto database = sha::db::open_postgres(
+                base_dsn + (base_dsn.find('?') == std::string::npos ? "?" : "&") +
+                "schema=" + schema);
+            database->exec("DROP SCHEMA \"" + schema + "\" CASCADE");
+        } catch (const std::exception&) {
+        }
+    };
+
+    try {
+        sha::config::Namespace ns;
+        ns.name = "corp";
+        ns.type = sha::config::NamespaceType::Mixed;
+        ns.store = sha::config::Store::Postgres;
+        ns.dsn = dsn;
+        {
+            auto database = sha::db::open_postgres(dsn);
+            sha::store::migrate_user_schema(*database);
+            // Second migration must be a no-op.
+            sha::store::migrate_user_schema(*database);
+        }
+
+        const auto store = sha::store::open_user_store(ns);
+        check(store->count() == 0, "postgres store starts empty");
+        check(store->namespace_name() == "corp", "postgres namespace name");
+
+        insert_user(store->database(), "u1", "alice", "$argon2id$aaa", "alice@example.com",
+                    false);
+        add_group(store->database(), "u1", "staff");
+        add_group(store->database(), "u1", "admins");
+        insert_user(store->database(), "u2", "bob", "$argon2id$bbb", "", true);
+
+        check(store->count() == 2, "postgres two users");
+
+        const auto alice = store->find("ALICE");
+        check(alice.has_value(), "postgres alice found case-insensitively");
+        check(alice->username == "alice", "postgres display case preserved");
+        check(alice->email == "alice@example.com", "postgres email roundtrip");
+        check(alice->groups.size() == 2, "postgres group count");
+        check(alice->groups[0] == "admins" && alice->groups[1] == "staff",
+              "postgres groups sorted");
+
+        const auto bob = store->find("bob");
+        check(bob.has_value(), "postgres bob found");
+        check(bob->disabled, "postgres disabled flag roundtrip");
+        check(bob->email.empty(), "postgres null email is empty");
+        check(bob->groups.empty(), "postgres no groups");
+
+        expect_db_error(
+            [&] { insert_user(store->database(), "u3", "ALICE", "hash", "", false); },
+            "duplicate key value", "postgres duplicate username rejected");
+
+        // Groups are case-sensitive even though usernames are not.
+        add_group(store->database(), "u1", "Staff");
+        const auto lowered = store->find("alice");
+        check(lowered.has_value() && lowered->groups.size() == 3,
+              "postgres group case is preserved");
+
+        check(store->create_user("u-carol", "Carol", "hash-carol", {"team"}, 1000),
+              "postgres create_user");
+        check(!store->create_user("u-carol2", "carol", "hash", {}, 1000),
+              "postgres create_user rejects duplicates");
+        check(store->set_password("carol", "hash-carol-2", 2000), "postgres set_password");
+        const auto carol = store->find("carol");
+        check(carol.has_value() && carol->password_hash == "hash-carol-2",
+              "postgres password replaced");
+        check(store->set_disabled("carol", true, 3000), "postgres set_disabled");
+        check(store->set_groups("carol", {"a", "b"}), "postgres set_groups");
+        const auto carol2 = store->find("carol");
+        check(carol2.has_value() && carol2->disabled && carol2->groups.size() == 2,
+              "postgres mutations roundtrip");
+
+        expect_db_error(
+            [&] {
+                auto database = sha::db::open_postgres(dsn);
+                database->exec("UPDATE meta SET value = '99' WHERE name = 'schema_version'");
+                sha::store::migrate_user_schema(*database);
+            },
+            "newer than this binary", "postgres newer schema rejected");
+    } catch (const std::exception& error) {
+        check(false, "postgres integration test threw", error.what());
+    }
+    cleanup();
+}
+
 }  // namespace
 
 int main() {
@@ -334,6 +442,12 @@ int main() {
         test_mysql_store(dsn);
     } else {
         std::puts("mysql tests skipped (SHA_TEST_MYSQL_DSN is not set)");
+    }
+
+    if (const char* dsn = std::getenv("SHA_TEST_PG_DSN"); dsn != nullptr && *dsn != '\0') {
+        test_postgres_store(dsn);
+    } else {
+        std::puts("postgres tests skipped (SHA_TEST_PG_DSN is not set)");
     }
 
     if (failures != 0) {

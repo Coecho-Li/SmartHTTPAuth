@@ -175,7 +175,81 @@ Statements schema_v1_statements(db::Dialect dialect) {
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
             };
         case db::Dialect::Postgres:
-            return {};
+            return {
+                R"sql(CREATE TABLE IF NOT EXISTS users (
+    id                  TEXT PRIMARY KEY,
+    username            TEXT NOT NULL,
+    username_lower      TEXT NOT NULL UNIQUE,
+    password_hash       TEXT NOT NULL,
+    email               TEXT,
+    email_verified      SMALLINT NOT NULL DEFAULT 0,
+    disabled            SMALLINT NOT NULL DEFAULT 0,
+    created_at          BIGINT NOT NULL,
+    updated_at          BIGINT NOT NULL,
+    password_changed_at BIGINT
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS user_groups (
+    user_id             TEXT NOT NULL,
+    group_name          TEXT NOT NULL,
+    PRIMARY KEY (user_id, group_name)
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS totp (
+    user_id             TEXT PRIMARY KEY,
+    secret_enc          TEXT NOT NULL,
+    digits              INTEGER NOT NULL DEFAULT 6,
+    period              INTEGER NOT NULL DEFAULT 30,
+    confirmed_at        BIGINT,
+    last_step           BIGINT
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id                  TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    rp_id               TEXT NOT NULL,
+    credential_id       TEXT NOT NULL,
+    public_key          TEXT NOT NULL,
+    sign_count          BIGINT NOT NULL DEFAULT 0,
+    transports          TEXT,
+    aaguid              TEXT,
+    label               TEXT,
+    created_at          BIGINT NOT NULL,
+    last_used_at        BIGINT,
+    UNIQUE (rp_id, credential_id)
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id             TEXT NOT NULL,
+    code_hash           TEXT NOT NULL,
+    used_at             BIGINT,
+    PRIMARY KEY (user_id, code_hash)
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS oauth_identities (
+    id                  TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    subject             TEXT NOT NULL,
+    email               TEXT,
+    linked_at           BIGINT NOT NULL,
+    auto_linked         SMALLINT NOT NULL DEFAULT 0,
+    UNIQUE (provider, subject)
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS reset_tokens (
+    token_hash          TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL,
+    expires_at          BIGINT NOT NULL,
+    used_at             BIGINT,
+    created_at          BIGINT NOT NULL
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS email_otp (
+    user_id             TEXT PRIMARY KEY,
+    code_hash           TEXT NOT NULL,
+    expires_at          BIGINT NOT NULL,
+    attempts            INTEGER NOT NULL DEFAULT 0,
+    created_at          BIGINT NOT NULL
+))sql",
+                "CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (username_lower)",
+                "CREATE INDEX IF NOT EXISTS idx_user_groups_group ON user_groups (group_name)",
+                "CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes (user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON reset_tokens (user_id)",
+            };
     }
     return {};
 }
@@ -598,7 +672,8 @@ std::unique_ptr<SqlUserStore> open_user_store(const config::Namespace& ns) {
             database = db::open_mysql(ns.dsn);
             break;
         case config::Store::Postgres:
-            throw db::Error("namespace " + ns.name + ": postgres is not implemented yet");
+            database = db::open_postgres(ns.dsn);
+            break;
         case config::Store::Csv:
         case config::Store::Txt:
         case config::Store::Inline:

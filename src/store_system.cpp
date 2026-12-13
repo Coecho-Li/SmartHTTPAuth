@@ -99,7 +99,45 @@ Statements system_schema_v1(db::Dialect dialect) {
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4)sql",
             };
         case db::Dialect::Postgres:
-            return {};
+            return {
+                R"sql(CREATE TABLE IF NOT EXISTS sessions (
+    id                  TEXT PRIMARY KEY,
+    user_id             TEXT,
+    ns                  TEXT NOT NULL,
+    site_id             TEXT,
+    mode                TEXT NOT NULL,
+    score               INTEGER NOT NULL DEFAULT 0,
+    factors             TEXT,
+    external_identity   TEXT,
+    auth_time           BIGINT NOT NULL,
+    created_at          BIGINT NOT NULL,
+    last_seen           BIGINT NOT NULL,
+    absolute_exp        BIGINT NOT NULL,
+    ip                  TEXT,
+    user_agent          TEXT,
+    revoked             SMALLINT NOT NULL DEFAULT 0
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS audit_log (
+    id                  TEXT PRIMARY KEY,
+    ts                  BIGINT NOT NULL,
+    site_id             TEXT,
+    ns                  TEXT,
+    user_id             TEXT,
+    username            TEXT,
+    event               TEXT NOT NULL,
+    outcome             TEXT NOT NULL,
+    ip                  TEXT,
+    detail              TEXT
+))sql",
+                R"sql(CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket              TEXT PRIMARY KEY,
+    window_start        BIGINT NOT NULL,
+    count               INTEGER NOT NULL
+))sql",
+                "CREATE INDEX IF NOT EXISTS idx_sessions_absolute_exp ON sessions (absolute_exp)",
+                "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log (ts)",
+            };
     }
     return {};
 }

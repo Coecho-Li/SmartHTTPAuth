@@ -67,6 +67,15 @@ driver = "sqlite"         # sqlite | mysql | postgres
 dsn = "/var/lib/smart-http-auth/corp.db"
 password_min_length = 10
 
+# SQL network stores: use a DSN instead of a path.
+# 网络数据库用 DSN 代替路径。
+# driver = "mysql"
+# dsn = "mysql://user:password@db.example.com:3306/smart_http_auth?sslmode=prefer"
+# driver = "postgres"
+# dsn = "postgres://user:password@db.example.com:5432/smart_http_auth?schema=auth&sslmode=require"
+# PostgreSQL 的 schema 只能是 [A-Za-z_][A-Za-z0-9_]{0,62}，必须预先存在；
+# 加 create_schema=1 可让服务在启动时创建它（仅授予该 schema 的权限）。
+
 [namespaces.legacy]
 type = "basic"
 driver = "csv"

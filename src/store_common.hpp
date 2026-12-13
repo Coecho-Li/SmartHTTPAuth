@@ -59,10 +59,6 @@ inline void write_schema_version(db::Database& database, std::int64_t version) {
 // applies `create_version_1` when the stored version is still 0.
 inline void migrate_schema(db::Database& database, std::int64_t current_version,
                            const std::vector<std::string>& create_version_1) {
-    if (database.dialect() == db::Dialect::Postgres) {
-        throw db::Error("postgres stores are not implemented yet");
-    }
-
     for (const std::string& statement : meta_table_statements(database.dialect())) {
         database.exec(statement);
     }

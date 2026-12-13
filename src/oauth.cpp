@@ -142,7 +142,7 @@ Tokens exchange_code(const config::Provider& provider, std::string_view code,
     const http_client::Response response =
         http_client::request(http_client::parse_url(provider.token_url),
                              boost::beast::http::verb::post, headers, form_encode(fields),
-                             provider.allow_insecure_tls);
+                             !provider.allow_insecure_tls);
 
     const json::Value body = parse_json_body(response, "the token endpoint");
     if (response.status < 200 || response.status >= 300) {
@@ -167,7 +167,7 @@ json::Value fetch_claims(const config::Provider& provider, std::string_view acce
     const http_client::Response response =
         http_client::request(http_client::parse_url(provider.userinfo_url),
                              boost::beast::http::verb::get, headers, "",
-                             provider.allow_insecure_tls);
+                             !provider.allow_insecure_tls);
     const json::Value body = parse_json_body(response, "the userinfo endpoint");
     if (response.status < 200 || response.status >= 300) {
         throw Error("the userinfo endpoint returned HTTP " + std::to_string(response.status));

@@ -29,7 +29,7 @@ helper in `contrib/njs/smart-http-auth.js`), and `external_oauth` sites
 CEL-subset `match` expression). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
 sessions, users, audit and a validated raw-config editor. Not yet implemented:
-WebAuthn, email OTP, the full CEL language, PostgreSQL.
+WebAuthn, email OTP, the full CEL language.
 
 ## Documentation
 
