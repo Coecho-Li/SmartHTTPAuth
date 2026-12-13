@@ -26,7 +26,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git cmake ninja-build g++ nodejs
+            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev
           cmake --version
           ninja --version
           g++ --version | head -n 1
@@ -51,4 +51,5 @@ jobs:
             build/smart-http-auth
             build/sha_cli_test
             build/sha_policy_test
+            build/sha_config_test
           if-no-files-found: error

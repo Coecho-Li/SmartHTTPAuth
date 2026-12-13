@@ -13,14 +13,21 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(SHA_BUILD_TESTS "Build tests" ON)
 
+find_package(tomlplusplus CONFIG QUIET)
+
 add_library(sha_core STATIC
     src/cli.cpp
+    src/config.cpp
     src/policy.cpp
 )
 
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
+
+if(TARGET tomlplusplus::tomlplusplus)
+    target_link_libraries(sha_core PUBLIC tomlplusplus::tomlplusplus)
+endif()
 
 add_executable(smart-http-auth src/main.cpp)
 target_link_libraries(smart-http-auth PRIVATE sha_core)
@@ -42,4 +49,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_policy_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME policy COMMAND sha_policy_test)
+
+    add_executable(sha_config_test tests/config_test.cpp)
+    target_link_libraries(sha_config_test PRIVATE sha_core)
+    target_compile_options(sha_config_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME config COMMAND sha_config_test)
 endif()

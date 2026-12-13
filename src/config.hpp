@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <chrono>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "policy.hpp"
+
+namespace sha::config {
+
+enum class SiteMode { Basic, Mixed, ExternalOAuth };
+enum class NamespaceType { Basic, Mixed, External };
+enum class Enforcement { AuthRequest, Ticket };
+enum class Store { Sqlite, Mysql, Postgres, Csv, Txt, Inline };
+enum class ProviderMode { Factor, Identity };
+enum class RateLimitBackend { Memory, Database };
+enum class SessionBackend { Server, Stateless, Hybrid };
+
+std::string_view to_string(SiteMode mode);
+std::string_view to_string(NamespaceType type);
+std::string_view to_string(Enforcement enforcement);
+std::string_view to_string(Store store);
+
+// Configuration problems are collected and reported together so that a
+// single `check-config` run lists everything the operator has to fix.
+class ConfigError : public std::runtime_error {
+   public:
+    explicit ConfigError(std::vector<std::string> messages);
+
+    const std::vector<std::string>& messages() const noexcept { return messages_; }
+
+   private:
+    std::vector<std::string> messages_;
+};
+
+struct InlineUser {
+    std::string username;
+    std::string password_hash;
+    std::vector<std::string> groups;
+};
+
+struct Namespace {
+    std::string name;
+    NamespaceType type = NamespaceType::Basic;
+    Store store = Store::Sqlite;
+    std::string dsn;                       // sqlite path, mysql/postgres DSN
+    std::string path;                      // csv/txt file
+    std::map<std::string, std::string> columns;  // csv column mapping
+    std::optional<InlineUser> inline_user;
+    int password_min_length = 8;
+    std::string provider;                  // external namespaces only
+};
+
+struct IdentityHeader {
+    std::string name;
+    std::string value;  // template: {user} {groups} {score} {namespace} {mode}
+};
+
+struct Site {
+    std::string id;
+    std::string source;  // file the site was loaded from
+    std::vector<std::string> hosts;
+    std::optional<std::string> listen;  // "unix:/path" or "tcp:host:port"
+    SiteMode mode = SiteMode::Basic;
+    std::string ns;
+    std::optional<std::string> sso_group;
+    Enforcement enforcement = Enforcement::AuthRequest;
+    std::optional<std::string> manage_path;
+    std::vector<std::string> methods;
+    policy::Policy policy;
+    std::vector<IdentityHeader> identity_headers;
+    std::optional<std::string> match;  // CEL expression, external mode only
+};
+
+struct Provider {
+    std::string name;
+    std::string issuer;
+    std::string client_id;
+    std::string client_secret_env;
+    std::vector<std::string> scopes;
+    int points = -1;  // -1 means "not configured"
+    ProviderMode mode = ProviderMode::Factor;
+    bool auto_link = false;
+};
+
+struct SsoGroup {
+    std::string name;
+    std::string domain;
+};
+
+struct Smtp {
+    std::string host;
+    int port = 587;
+    std::string from;
+    bool starttls = true;
+    std::string username_env;
+    std::string password_env;
+};
+
+struct ServerSettings {
+    std::string listen = "unix:/run/smart-http-auth/auth.sock";
+    std::optional<std::string> admin_listen = std::string("127.0.0.1:9091");
+    std::string data_dir = "/var/lib/smart-http-auth";
+};
+
+struct SessionSettings {
+    SessionBackend backend = SessionBackend::Server;
+    std::chrono::seconds idle{std::chrono::hours(12)};
+    std::chrono::seconds absolute{std::chrono::hours(24 * 7)};
+    std::chrono::seconds remember{std::chrono::hours(24 * 30)};
+    std::chrono::seconds slide_interval{std::chrono::seconds(60)};
+};
+
+struct SecuritySettings {
+    int password_min_length = 8;
+    bool enumeration_protection = true;
+    RateLimitBackend rate_limit_backend = RateLimitBackend::Memory;
+    int rate_limit_attempts = 5;
+    std::chrono::seconds rate_limit_window{std::chrono::minutes(15)};
+};
+
+struct AuditSettings {
+    std::chrono::seconds retention{std::chrono::hours(24 * 90)};
+};
+
+struct Config {
+    std::string main_path;
+    ServerSettings server;
+    SessionSettings session;
+    SecuritySettings security;
+    AuditSettings audit;
+    std::optional<Smtp> smtp;
+    std::map<std::string, Namespace> namespaces;
+    std::map<std::string, Provider> providers;
+    std::map<std::string, SsoGroup> sso_groups;
+    std::map<std::string, int> points;
+    std::vector<Site> sites;
+
+    const Site* find_site(std::string_view id) const;
+    const Namespace* find_namespace(std::string_view name) const;
+};
+
+// Loads the main config plus every site file in `<dir>/sites.d/`.
+// Throws ConfigError listing all problems found.
+Config load_config(const std::string& main_path);
+
+// Same, but also accepts an explicit site directory (used by tests).
+Config load_config(const std::string& main_path, const std::string& sites_dir);
+
+}  // namespace sha::config
