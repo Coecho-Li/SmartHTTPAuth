@@ -543,7 +543,7 @@ allow_auto_link = false
 
 ## 17. TODO / to be confirmed
 
-- MySQL test account (the user will provide it later); PostgreSQL has already been verified in an isolated schema on `srv-d4-sql`.
+- The local MySQL test database `smart_http_auth_test` (user `sha_test`, granted only on that database) now passes; PostgreSQL has already been verified in an isolated schema on `srv-d4-sql`.
 - GitHub Actions runners and secrets.
 - njs version compatibility range.
 - English documentation (`docs/en/`).

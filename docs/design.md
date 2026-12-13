@@ -546,7 +546,7 @@ allow_auto_link = false
 
 ## 17. 待办/待确认
 
-- MySQL 测试账号（用户稍后提供）；PostgreSQL 已在 `srv-d4-sql` 的隔离 schema 中验证。
+- MySQL 本地测试库 `smart_http_auth_test`（用户 `sha_test`，仅授权该库）已跑通；PostgreSQL 已在 `srv-d4-sql` 的隔离 schema 中验证。
 - GitHub Actions 运行环境与 secrets。
 - njs 版本兼容范围。
 - 英文版文档（`docs/en/`）。

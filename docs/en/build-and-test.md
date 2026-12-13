@@ -26,7 +26,10 @@
 6. **In shared databases, touch only your own schema.**
    The PostgreSQL test database is `test` (user `test`/`test`) on `srv-d4-sql`. Integration tests may only use
    their own generated `sha_test_<pid>_<epoch>` schema, and must only `DROP` that schema at the end; never drop tables,
-   never write to `public`, never touch other people's objects. No local MySQL test database has been requested yet; keep using the CI service.
+   never write to `public`, never touch other people's objects. The local MySQL test database is
+   `smart_http_auth_test` on the host MariaDB (user `sha_test`, privileges limited to that database);
+   the test container reaches it at `172.17.0.1:3306`, with a DSN such as
+   `mysql://sha_test:<password>@172.17.0.1:3306/smart_http_auth_test`. The password is not committed.
 
 ## 1. CI
 

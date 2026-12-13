@@ -27,7 +27,10 @@
 6. **共享数据库只碰自己的 schema。**
    PostgreSQL 测试库为 `srv-d4-sql` 上的 `test` 库（用户 `test`/`test`）。集成测试只能使用
    自己生成的 `sha_test_<pid>_<时间戳>` schema，结束时只 `DROP` 这个 schema；绝不删表、
-   不写 `public`、不碰别人的对象。MySQL 本地测试库尚未申请，继续用 CI service。
+   不写 `public`、不碰别人的对象。MySQL 本地测试库为宿主机 MariaDB 的
+   `smart_http_auth_test` 库（用户 `sha_test`，权限仅限该库），测试容器通过
+   `172.17.0.1:3306` 连接；DSN 形如
+   `mysql://sha_test:<password>@172.17.0.1:3306/smart_http_auth_test`，密码不写入仓库。
 
 ## 1. CI
 
