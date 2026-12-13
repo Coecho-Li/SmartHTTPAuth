@@ -139,8 +139,8 @@ void test_manager_without_a_path() {
     write_file(fixture.sites / "blog.toml", Fixture::site());
 
     sha::config::Config config = sha::config::load_config(fixture.main().string());
-    auto system = sha::store::open_sqlite_system_store(
-        (fixture.root / "system.db").string());
+    std::shared_ptr<sha::store::SystemStore> system =
+        sha::store::open_sqlite_system_store((fixture.root / "system.db").string());
     auto service = std::make_shared<sha::auth::Service>(std::move(config), system);
     sha::runtime::Manager manager(service);
 
