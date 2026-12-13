@@ -23,6 +23,14 @@ absolute = "7d"           # absolute lifetime / 绝对上限
 remember = "30d"          # "remember me" lifetime / 记住我
 slide_interval = "60s"    # max DB write rate for last_seen / 滑动写库节流
 
+[ticket]
+# Zero-subrequest enforcement (nginx njs). Issued only for sites with
+# enforcement = "ticket". nginx re-signs the ticket while the user is active.
+# 零子请求模式（nginx njs）；仅 enforcement = "ticket" 的站点会签发。
+key = "/var/lib/smart-http-auth/ticket.key"  # optional, defaults to data_dir/ticket.key
+ttl = "15m"          # ticket lifetime / 票据有效期
+freshness = "24h"    # factor freshness cap / 因子新鲜度上限
+
 [security]
 password_min_length = 8
 enumeration_protection = true   # do not reveal whether an account exists / 隐藏账号是否存在
