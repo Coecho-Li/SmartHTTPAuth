@@ -1046,6 +1046,7 @@ Config load_config(const std::string& main_path, const std::string& sites_dir_ov
     if (sites_dir.empty()) {
         sites_dir = std::filesystem::path(main_path).parent_path() / "sites.d";
     }
+    config.sites_dir = sites_dir.string();
 
     if (!std::filesystem::is_directory(sites_dir)) {
         add(errors, "sites directory not found: " + sites_dir.string());

@@ -60,19 +60,19 @@ struct Fixture {
     fs::path main() const { return root / "config.toml"; }
 
     void write_main() const {
-        write_file(main(), R"toml(
-[server]
-listen = "unix:)" + root.string() + R"(/auth.sock"
-data_dir = ")" + root.string() + R"("
-
-[points]
-password = 5
-
-[namespaces.corp]
-type = "mixed"
-driver = "sqlite"
-dsn = ")" + root.string() + R"(/corp.db"
-)toml");
+        const std::string text =
+            "[server]\n"
+            "listen = \"unix:" +
+            root.string() +
+            "/auth.sock\"\n"
+            "data_dir = \"" +
+            root.string() +
+            "\"\n"
+            "\n[points]\npassword = 5\n"
+            "\n[namespaces.corp]\ntype = \"mixed\"\ndriver = \"sqlite\"\n"
+            "dsn = \"" +
+            root.string() + "/corp.db\"\n";
+        write_file(main(), text);
     }
 
     static std::string site() {

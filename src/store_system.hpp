@@ -80,6 +80,10 @@ class SystemStore {
     std::size_t delete_expired_sessions(std::int64_t now);
     std::size_t count_sessions() const;
 
+    // Admin console: most recently seen sessions first, including ones that
+    // are about to expire. Revoked rows are skipped.
+    std::vector<SessionRecord> list_sessions(std::size_t limit) const;
+
     void append_audit(const AuditEntry& entry);
     std::vector<AuditEntry> recent_audit(std::size_t limit) const;
     std::size_t prune_audit(std::int64_t before);

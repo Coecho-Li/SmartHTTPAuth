@@ -140,6 +140,7 @@ struct AuditSettings {
 
 struct Config {
     std::string main_path;
+    std::string sites_dir;  // resolved directory the site files came from
     ServerSettings server;
     SessionSettings session;
     SecuritySettings security;

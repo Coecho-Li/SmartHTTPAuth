@@ -253,6 +253,21 @@ std::size_t SystemStore::count_sessions() const {
     return static_cast<std::size_t>(statement->column_int(0));
 }
 
+std::vector<SessionRecord> SystemStore::list_sessions(std::size_t limit) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT id, user_id, ns, site_id, mode, score, factors, external_identity, auth_time, "
+        "created_at, last_seen, absolute_exp, ip, user_agent, revoked "
+        "FROM sessions WHERE revoked = 0 ORDER BY last_seen DESC, id DESC LIMIT ?");
+    statement->bind(1, static_cast<std::int64_t>(limit));
+
+    std::vector<SessionRecord> records;
+    while (statement->step()) {
+        records.push_back(read_session(*statement));
+    }
+    return records;
+}
+
 void SystemStore::append_audit(const AuditEntry& entry) {
     std::lock_guard lock(mutex_);
     auto statement = database_->prepare(
