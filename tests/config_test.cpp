@@ -574,7 +574,8 @@ methods = ["password"]
 [policy]
 default = 5
 )toml");
-    expect_error(fixture, "ticket.ttl must be positive", "ticket ttl must be positive");
+    // parse_duration already rejects zero, so the shared duration message wins.
+    expect_error(fixture, "ticket.ttl must be a duration", "ticket ttl must be positive");
 }
 
 void test_manage_path_must_be_absolute() {
