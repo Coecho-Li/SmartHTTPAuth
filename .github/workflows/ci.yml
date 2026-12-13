@@ -80,4 +80,5 @@ jobs:
             build/sha_secret_box_test
             build/sha_mfa_test
             build/sha_ticket_test
+            build/sha_runtime_test
           if-no-files-found: error

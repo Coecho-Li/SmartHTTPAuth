@@ -9,6 +9,7 @@
 
 #include "auth.hpp"
 #include "config.hpp"
+#include "runtime.hpp"
 #include "store_system.hpp"
 
 namespace sha::server {
@@ -17,7 +18,7 @@ namespace sha::server {
 // `tcp:host:port` listen strings.
 class Server {
    public:
-    explicit Server(auth::Service& service);
+    explicit Server(runtime::Manager& manager);
     ~Server();
 
     void run();
@@ -28,7 +29,7 @@ class Server {
 
    private:
     class Impl;
-    auth::Service& service_;
+    runtime::Manager& manager_;
     std::unique_ptr<Impl> impl_;
 };
 

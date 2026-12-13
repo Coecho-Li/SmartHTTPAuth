@@ -4,6 +4,7 @@
 
 #include "auth.hpp"
 #include "crypto.hpp"
+#include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
 #include "user_cli.hpp"
@@ -120,26 +121,12 @@ int main(int argc, char** argv) {
 
     if (options.command == "run") {
         try {
-            const auto config = sha::config::load_config(options.config);
+            // Owns the live service so a config reload can swap it without
+            // rebinding the listener sockets.
+            sha::runtime::Manager manager(options.config);
+            const auto config = manager.service()->config();
 
-            std::error_code error;
-            std::filesystem::create_directories(config.server.data_dir, error);
-
-            std::shared_ptr<sha::store::SystemStore> system =
-                sha::store::open_sqlite_system_store(
-                    (std::filesystem::path(config.server.data_dir) / "system.db").string());
-            sha::auth::Service service(config, system);
-
-            // ticket mode: create the signing key and the policy snapshots that
-            // nginx's njs module reads.
-            std::string ticket_error;
-            if (!service.export_ticket_policies(&ticket_error)) {
-                std::fprintf(stderr, "error: cannot export ticket policy: %s\n",
-                             ticket_error.c_str());
-                return 1;
-            }
-
-            sha::server::Server server(service);
+            sha::server::Server server(manager);
 
             // Block the termination signals in every thread and wait for them
             // synchronously, so shutdown never runs in a signal handler.
@@ -153,7 +140,7 @@ int main(int argc, char** argv) {
 
             // Housekeeping: delete expired session rows and stale rate-limit
             // windows. Stops when the process shuts down.
-            std::jthread janitor([&service](std::stop_token token) {
+            std::jthread janitor([&manager](std::stop_token token) {
                 using namespace std::chrono_literals;
                 auto next = std::chrono::steady_clock::now() + 5min;
                 while (!token.stop_requested()) {
@@ -161,8 +148,10 @@ int main(int argc, char** argv) {
                     const auto now_point = std::chrono::steady_clock::now();
                     if (now_point >= next) {
                         const auto now = sha::now_ms();
-                        service.sessions().purge(now);
-                        service.login_limiter().purge(now);
+                        // Re-read the service every round: a reload replaces it.
+                        const auto service = manager.service();
+                        service->sessions().purge(now);
+                        service->login_limiter().purge(now);
                         next = now_point + 5min;
                     }
                 }

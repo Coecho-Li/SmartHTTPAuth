@@ -545,9 +545,9 @@ std::string socket_peer(const Socket& socket) {
 template <typename Socket>
 class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
    public:
-    HttpSession(Socket socket, auth::Service& service, std::string default_site)
+    HttpSession(Socket socket, runtime::Manager& manager, std::string default_site)
         : socket_(std::move(socket)),
-          service_(service),
+          manager_(manager),
           default_site_(std::move(default_site)) {}
 
     void start() { do_read(); }
@@ -611,6 +611,9 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     }
 
     http::response<http::string_body> handle(const http::request<http::string_body>& request) {
+        // Snapshot the live service: a reload swaps the manager's pointer but
+        // never invalidates the one this request already holds.
+        service_ = manager_.service();
         RequestInfo info;
         const std::string target(request.target());
         const std::size_t question = target.find('?');
@@ -694,7 +697,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     const config::Site* resolve_site(const http::request<http::string_body>& request) {
         const std::string explicit_site = std::string(request["X-Auth-Site"]);
         if (!explicit_site.empty()) {
-            for (const config::Site& site : service_.config().sites) {
+            for (const config::Site& site : service_->config().sites) {
                 if (site.id == explicit_site) {
                     return &site;
                 }
@@ -705,7 +708,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         // A dedicated socket unambiguously identifies one site, regardless of
         // the Host header nginx forwards for a unix socket.
         if (!default_site_.empty()) {
-            for (const config::Site& site : service_.config().sites) {
+            for (const config::Site& site : service_->config().sites) {
                 if (site.id == default_site_) {
                     return &site;
                 }
@@ -715,7 +718,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
         const std::string host = std::string(request[http::field::host]);
         if (!host.empty()) {
-            return service_.site_for_host(host);
+            return service_->site_for_host(host);
         }
         return nullptr;
     }
@@ -743,7 +746,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             return {};
         }
         const auto value = cookie_value(std::string_view(header.data(), header.size()),
-                                        service_.cookie_name(site));
+                                        service_->cookie_name(site));
         return value.value_or(std::string{});
     }
 
@@ -756,14 +759,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const std::string existing = session_cookie(site, request);
         if (!existing.empty()) {
             const auto now = now_ms();
-            const auto result = service_.authorize(site, existing, rd, context, now);
+            const auto result = service_->authorize(site, existing, rd, context, now);
             if (result.status == auth::AuthzStatus::Allow) {
                 return redirect_response(rd, version);
             }
             // A password-only session that is below the target threshold needs
             // another factor, not the login form again.
             if (result.status == auth::AuthzStatus::LoginRequired &&
-                !result.session.id.empty() && service_.mfa_for(site) != nullptr) {
+                !result.session.id.empty() && service_->mfa_for(site) != nullptr) {
                 return redirect_response("/auth/mfa?rd=" + url_encode(rd), version);
             }
         }
@@ -807,7 +810,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const std::string password = form_field(form, "password").value_or(std::string{});
 
         const auto result =
-            service_.login_password(site, username, password, context, now_ms());
+            service_->login_password(site, username, password, context, now_ms());
 
         const bool secure = request_is_secure(request);
         switch (result.status) {
@@ -816,20 +819,20 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 if (context.remember) {
                     lifetime = static_cast<std::int64_t>(
                         std::chrono::duration_cast<std::chrono::seconds>(
-                            service_.config().session.remember)
+                            service_->config().session.remember)
                             .count());
                 }
                 // The password alone may not reach the target threshold. In
                 // that case the user continues on the MFA page.
                 const auto authz =
-                    service_.authorize(site, result.session_id, rd, context, now_ms());
+                    service_->authorize(site, result.session_id, rd, context, now_ms());
                 const bool step_up_needed = authz.status == auth::AuthzStatus::LoginRequired &&
                                             !authz.session.id.empty() &&
-                                            service_.mfa_for(site) != nullptr;
+                                            service_->mfa_for(site) != nullptr;
                 auto response = redirect_response(
                     step_up_needed ? "/auth/mfa?rd=" + url_encode(rd) : rd, version);
                 response.insert(http::field::set_cookie,
-                                cookie_header(service_.cookie_name(site), result.session_id, "/",
+                                cookie_header(service_->cookie_name(site), result.session_id, "/",
                                               lifetime, secure, true));
                 response.insert(http::field::set_cookie,
                                 cookie_header("sha_csrf", "", "/", 0, secure, true));
@@ -887,15 +890,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (site.enforcement != config::Enforcement::Ticket) {
             return;
         }
-        const auto value = service_.ticket_value(site, session_id, now_ms());
+        const auto value = service_->ticket_value(site, session_id, now_ms());
         if (!value.has_value()) {
             return;
         }
         const auto lifetime = static_cast<std::int64_t>(
-            std::chrono::duration_cast<std::chrono::seconds>(service_.config().ticket.ttl)
+            std::chrono::duration_cast<std::chrono::seconds>(service_->config().ticket.ttl)
                 .count());
         response.insert(http::field::set_cookie,
-                        cookie_header(service_.ticket_cookie_name(site), *value, "/", lifetime,
+                        cookie_header(service_->ticket_cookie_name(site), *value, "/", lifetime,
                                       secure, true));
     }
 
@@ -903,7 +906,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                         MfaPageState* state) {
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
-        mfa::Manager* manager = service_.mfa_for(site);
+        mfa::Manager* manager = service_->mfa_for(site);
         if (manager == nullptr) {
             return;
         }
@@ -930,7 +933,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state->score = authz.session.score;
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
-        mfa::Manager* manager = service_.mfa_for(site);
+        mfa::Manager* manager = service_->mfa_for(site);
         if (manager != nullptr) {
             state->totp_enrolled = manager->totp_enrolled(authz.user.id);
             state->recovery_left = manager->recovery_codes_left(authz.user.id);
@@ -965,7 +968,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 .value_or(std::string{});
         const std::string csrf = csrf_cookie.empty() ? crypto::random_token(16) : csrf_cookie;
 
-        const auto authz = service_.authorize(site, cookie, auth::Service::manage_path(site),
+        const auto authz = service_->authorize(site, cookie, auth::Service::manage_path(site),
                                               context, now_ms());
         if (authz.status != auth::AuthzStatus::Allow) {
             if (authz.status == auth::AuthzStatus::Forbidden ||
@@ -1013,7 +1016,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
         }
 
-        const auto before = service_.authorize(site, cookie, auth::Service::manage_path(site),
+        const auto before = service_->authorize(site, cookie, auth::Service::manage_path(site),
                                                base_context, now_ms());
         if (before.status != auth::AuthzStatus::Allow) {
             return redirect_response(
@@ -1039,7 +1042,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (new_password != confirm) {
                 state.error = "两次输入的新密码不一致";
             } else {
-                const auto result = service_.change_password(site, cookie, old_password,
+                const auto result = service_->change_password(site, cookie, old_password,
                                                              new_password, logout_others,
                                                              base_context, now);
                 if (result.status == auth::PasswordChangeResult::Status::Ok) {
@@ -1058,7 +1061,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 }
             }
         } else if (action == "unbind_totp") {
-            const auto result = service_.unbind_totp(site, cookie, password, base_context, now);
+            const auto result = service_->unbind_totp(site, cookie, password, base_context, now);
             if (result.status == auth::StepUpResult::Status::Ok) {
                 state.notice = "验证器已解绑。";
             } else {
@@ -1068,7 +1071,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
         } else if (action == "new_recovery") {
             const auto result =
-                service_.regenerate_recovery_codes(site, cookie, password, base_context, now);
+                service_->regenerate_recovery_codes(site, cookie, password, base_context, now);
             if (result.status == auth::RecoveryResult::Status::Ok) {
                 state.new_codes = result.codes;
                 state.notice = "已生成新的恢复码，旧的恢复码全部失效。";
@@ -1082,7 +1085,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         // Re-check the page threshold: unbinding a factor can lower the score.
-        const auto after = service_.authorize(site, cookie, auth::Service::manage_path(site),
+        const auto after = service_->authorize(site, cookie, auth::Service::manage_path(site),
                                               base_context, now_ms());
         if (after.status != auth::AuthzStatus::Allow) {
             return redirect_response("/auth/mfa?rd=" +
@@ -1115,7 +1118,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         const auto now = now_ms();
-        const auto authz = service_.authorize(site, cookie, rd, context, now);
+        const auto authz = service_->authorize(site, cookie, rd, context, now);
         if (authz.status == auth::AuthzStatus::Allow) {
             return redirect_response(rd, version);
         }
@@ -1165,7 +1168,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const bool secure = request_is_secure(request);
 
         const auto now = now_ms();
-        const auto authz = service_.authorize(site, cookie, rd, base_context, now);
+        const auto authz = service_->authorize(site, cookie, rd, base_context, now);
         if (authz.session.id.empty()) {
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
         }
@@ -1179,12 +1182,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         // Returns true when the target path is satisfied now; the caller then
         // redirects instead of rendering the page again.
         const auto reaches_target = [&]() {
-            return service_.authorize(site, cookie, rd, base_context, now_ms()).status ==
+            return service_->authorize(site, cookie, rd, base_context, now_ms()).status ==
                    auth::AuthzStatus::Allow;
         };
 
         if (action == "totp") {
-            const auto result = service_.step_up_totp(site, cookie, code, base_context, now);
+            const auto result = service_->step_up_totp(site, cookie, code, base_context, now);
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else if (reaches_target()) {
@@ -1195,7 +1198,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.notice = "验证通过，但目标路径还需要更高的验证等级。";
             }
         } else if (action == "recovery") {
-            const auto result = service_.step_up_recovery(site, cookie, code, base_context, now);
+            const auto result = service_->step_up_recovery(site, cookie, code, base_context, now);
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
             } else if (reaches_target()) {
@@ -1207,7 +1210,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
         } else if (action == "enroll_totp") {
             const auto result =
-                service_.begin_totp_enrollment(site, cookie, password, base_context, now);
+                service_->begin_totp_enrollment(site, cookie, password, base_context, now);
             if (result.status == auth::EnrollResult::Status::Ok) {
                 state.pending_secret = result.enrollment.secret_base32;
                 state.pending_uri = result.enrollment.uri;
@@ -1219,7 +1222,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                   : "无法开始绑定";
             }
         } else if (action == "confirm_totp") {
-            const auto result = service_.confirm_totp_enrollment(site, cookie, code,
+            const auto result = service_->confirm_totp_enrollment(site, cookie, code,
                                                                  base_context, now);
             if (result.status != auth::StepUpResult::Status::Ok) {
                 state.error = step_up_error(result.status);
@@ -1234,7 +1237,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
         } else if (action == "new_recovery") {
             const auto result =
-                service_.regenerate_recovery_codes(site, cookie, password, base_context, now);
+                service_->regenerate_recovery_codes(site, cookie, password, base_context, now);
             if (result.status == auth::RecoveryResult::Status::Ok) {
                 state.new_codes = result.codes;
                 state.recovery_left = result.codes.size();
@@ -1267,12 +1270,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
         const std::string cookie = session_cookie(site, request);
         if (!cookie.empty()) {
-            const auto result = service_.authorize(site, cookie, original, context, now_ms());
+            const auto result = service_->authorize(site, cookie, original, context, now_ms());
             switch (result.status) {
                 case auth::AuthzStatus::Allow: {
                     auto response = make_response(http::status::ok, version, "", "text/plain");
                     for (const auto& [name, value] :
-                         service_.identity_headers(site, result.user, result.session.score)) {
+                         service_->identity_headers(site, result.user, result.session.score)) {
                         response.set(name, value);
                     }
                     return response;
@@ -1301,14 +1304,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 const std::size_t colon = decoded.find(':');
                 if (colon != std::string::npos) {
                     const auto result =
-                        service_.authorize_basic(site, decoded.substr(0, colon),
+                        service_->authorize_basic(site, decoded.substr(0, colon),
                                                  decoded.substr(colon + 1), original, context,
                                                  now_ms());
                     switch (result.status) {
                         case auth::AuthzStatus::Allow: {
                             auto response =
                                 make_response(http::status::ok, version, "", "text/plain");
-                            for (const auto& [name, value] : service_.identity_headers(
+                            for (const auto& [name, value] : service_->identity_headers(
                                      site, result.user, 0)) {
                                 response.set(name, value);
                             }
@@ -1348,16 +1351,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (site != nullptr) {
             const std::string cookie = session_cookie(*site, request);
             if (!cookie.empty()) {
-                service_.logout(cookie);
+                service_->logout(cookie);
             }
             const bool secure = request_is_secure(request);
             auto response = redirect_response(rd, version);
             response.set(http::field::set_cookie,
-                         cookie_header(service_.cookie_name(*site), "", "/", 0, secure, true));
+                         cookie_header(service_->cookie_name(*site), "", "/", 0, secure, true));
             if (site->enforcement == config::Enforcement::Ticket) {
                 response.insert(
                     http::field::set_cookie,
-                    cookie_header(service_.ticket_cookie_name(*site), "", "/", 0, secure, true));
+                    cookie_header(service_->ticket_cookie_name(*site), "", "/", 0, secure, true));
             }
             return response;
         }
@@ -1390,7 +1393,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     }
 
     Socket socket_;
-    auth::Service& service_;
+    runtime::Manager& manager_;
+    std::shared_ptr<auth::Service> service_;
     std::string default_site_;
     beast::flat_buffer buffer_;
     std::optional<http::request_parser<http::string_body>> parser_;
@@ -1406,7 +1410,7 @@ std::string site_listen(const config::Config& config, const config::Site& site) 
 
 class Server::Impl {
    public:
-    explicit Impl(auth::Service& service) : service_(service) { bind_listeners(); }
+    explicit Impl(runtime::Manager& manager) : manager_(manager) { bind_listeners(); }
 
     void run() { ioc_.run(); }
 
@@ -1436,11 +1440,15 @@ class Server::Impl {
         // The global listener always exists; per-site listeners add their own
         // sockets. A listen string used by exactly one site identifies that
         // site; otherwise requests resolve by the Host header.
+        // Listener addresses are fixed for the lifetime of the process; a
+        // reload only replaces the service behind them.
+        const auto service = manager_.service();
+        const config::Config& config = service->config();
         std::map<std::string, std::vector<std::string>> sites_for_listen;
-        sites_for_listen[service_.config().server.listen];
+        sites_for_listen[config.server.listen];
 
-        for (const config::Site& site : service_.config().sites) {
-            sites_for_listen[site_listen(service_.config(), site)].push_back(site.id);
+        for (const config::Site& site : config.sites) {
+            sites_for_listen[site_listen(config, site)].push_back(site.id);
         }
 
         for (const auto& [listen, sites] : sites_for_listen) {
@@ -1449,7 +1457,7 @@ class Server::Impl {
             // Only a socket that a site explicitly asked for identifies that
             // site on its own; the shared global socket always uses the Host
             // header or X-Auth-Site.
-            const bool dedicated = listen != service_.config().server.listen;
+            const bool dedicated = listen != config.server.listen;
             listener->site = dedicated && sites.size() == 1 ? sites.front() : std::string();
             if (listen.rfind("unix:", 0) == 0) {
                 bind_unix(*listener, listen.substr(5));
@@ -1517,7 +1525,7 @@ class Server::Impl {
             [this, listener](beast::error_code error, unix_socket::socket socket) {
                 if (!error) {
                     std::make_shared<HttpSession<unix_socket::socket>>(
-                        std::move(socket), service_, listener->site)
+                        std::move(socket), manager_, listener->site)
                         ->start();
                 }
                 if (listener->unix_acceptor->is_open()) {
@@ -1530,7 +1538,7 @@ class Server::Impl {
         listener->tcp_acceptor->async_accept(
             [this, listener](beast::error_code error, tcp::socket socket) {
                 if (!error) {
-                    std::make_shared<HttpSession<tcp::socket>>(std::move(socket), service_,
+                    std::make_shared<HttpSession<tcp::socket>>(std::move(socket), manager_,
                                                                 listener->site)
                         ->start();
                 }
@@ -1540,14 +1548,14 @@ class Server::Impl {
             });
     }
 
-    auth::Service& service_;
+    runtime::Manager& manager_;
     net::io_context ioc_{1};
     std::vector<std::shared_ptr<Listener>> listeners_;
     std::vector<std::string> bound_;
 };
 
-Server::Server(auth::Service& service) : service_(service) {
-    impl_ = std::make_unique<Impl>(service_);
+Server::Server(runtime::Manager& manager) : manager_(manager) {
+    impl_ = std::make_unique<Impl>(manager_);
 }
 
 Server::~Server() = default;

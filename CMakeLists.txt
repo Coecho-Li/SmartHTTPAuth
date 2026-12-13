@@ -48,6 +48,7 @@ add_library(sha_core STATIC
     src/otp.cpp
     src/policy.cpp
     src/rate_limit.cpp
+    src/runtime.cpp
     src/secret_box.cpp
     src/server.cpp
     src/session.cpp
@@ -157,4 +158,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_ticket_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME ticket COMMAND sha_ticket_test)
+
+    add_executable(sha_runtime_test tests/runtime_test.cpp)
+    target_link_libraries(sha_runtime_test PRIVATE sha_core)
+    target_compile_options(sha_runtime_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME runtime COMMAND sha_runtime_test)
 endif()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "auth.hpp"
+#include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
 
@@ -236,7 +237,8 @@ struct Fixture {
 void test_login_flow() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
 
     check(server.bound().size() == 1, "one listener bound");
     const Target target = parse_target(server.bound().front());
@@ -339,7 +341,8 @@ void test_mfa_flow() {
     config.sites.front().methods = {"password", "totp", "recovery"};
 
     sha::auth::Service service(std::move(config), fixture.system);
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
     const Target target = parse_target(server.bound().front());
 
     std::thread worker([&] { server.run(); });
@@ -418,7 +421,8 @@ void test_ticket_mode() {
                           std::istreambuf_iterator<char>());
     check(key.size() == 32, "ticket key is created");
 
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
     const Target target = parse_target(server.bound().front());
 
     std::thread worker([&] { server.run(); });
@@ -458,7 +462,8 @@ void test_ticket_mode() {
 void test_csrf_and_open_redirect() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
     const Target target = parse_target(server.bound().front());
 
     std::thread worker([&] { server.run(); });
@@ -493,7 +498,8 @@ void test_manage_page() {
     config.sites.front().methods = {"password", "totp", "recovery"};
 
     sha::auth::Service service(std::move(config), fixture.system);
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
     const Target target = parse_target(server.bound().front());
 
     std::thread worker([&] { server.run(); });
@@ -568,7 +574,8 @@ void test_basic_mode() {
     config.sites.push_back(basic);
 
     sha::auth::Service service(std::move(config), fixture.system);
-    sha::server::Server server(service);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
     const Target target = parse_target(server.bound().front());
 
     std::thread worker([&] { server.run(); });
