@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "store_users.hpp"
+
+#include <unistd.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const char* message, const std::string& detail = {}) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s", message);
+        if (!detail.empty()) {
+            std::fprintf(stderr, " (%s)", detail.c_str());
+        }
+        std::fputc('\n', stderr);
+        ++failures;
+    }
+}
+
+struct Fixture {
+    fs::path root;
+    fs::path database_path;
+
+    Fixture() {
+        static int counter = 0;
+        root = fs::temp_directory_path() /
+               ("sha-store-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+        fs::create_directories(root);
+        database_path = root / "users.db";
+    }
+
+    ~Fixture() {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+};
+
+void insert_user(sha::db::Database& database, const std::string& id, const std::string& username,
+                 const std::string& hash, const std::string& email, bool disabled) {
+    auto statement = database.prepare(
+        "INSERT INTO users (id, username, username_lower, password_hash, email, email_verified, "
+        "disabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)");
+    statement->bind(1, id)
+        .bind(2, username)
+        .bind(3, sha::users::lowercase_ascii(username))
+        .bind(4, hash);
+    if (email.empty()) {
+        statement->bind_null(5);
+    } else {
+        statement->bind(5, email);
+    }
+    statement->bind(6, static_cast<std::int64_t>(disabled ? 1 : 0))
+        .bind(7, static_cast<std::int64_t>(1700000000000LL))
+        .bind(8, static_cast<std::int64_t>(1700000000000LL));
+    statement->step();
+}
+
+void add_group(sha::db::Database& database, const std::string& user_id, const std::string& group) {
+    auto statement = database.prepare("INSERT INTO user_groups (user_id, group_name) VALUES (?, ?)");
+    statement->bind(1, user_id).bind(2, group);
+    statement->step();
+}
+
+void test_empty_store() {
+    Fixture fixture;
+    const auto store = sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+
+    check(store->count() == 0, "new store is empty");
+    check(!store->find("nobody").has_value(), "unknown user not found");
+    check(store->list().empty(), "empty list");
+    check(store->namespace_name() == "corp", "namespace name kept");
+
+    auto statement = store->database().prepare("SELECT value FROM meta WHERE key = ?");
+    statement->bind(1, "schema_version");
+    check(statement->step(), "schema version row exists");
+    check(statement->column_text(0) == std::to_string(sha::store::kUserSchemaVersion),
+          "schema version is current");
+}
+
+void test_users_and_groups() {
+    Fixture fixture;
+    const auto store = sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+
+    insert_user(store->database(), "u1", "alice", "$argon2id$aaa", "alice@example.com", false);
+    add_group(store->database(), "u1", "staff");
+    add_group(store->database(), "u1", "admins");
+    insert_user(store->database(), "u2", "bob", "$argon2id$bbb", "", true);
+
+    check(store->count() == 2, "two users");
+
+    const auto alice = store->find("ALICE");
+    check(alice.has_value(), "alice found case-insensitively");
+    check(alice->username == "alice", "display case preserved");
+    check(alice->id == "u1", "user id");
+    check(alice->password_hash == "$argon2id$aaa", "password hash");
+    check(alice->email == "alice@example.com", "email");
+    check(!alice->email_verified, "email not verified");
+    check(!alice->disabled, "alice enabled");
+    check(alice->groups.size() == 2, "alice group count");
+    check(alice->groups[0] == "admins" && alice->groups[1] == "staff", "groups sorted");
+
+    const auto bob = store->find("bob");
+    check(bob.has_value(), "bob found");
+    check(bob->disabled, "bob disabled");
+    check(bob->email.empty(), "missing email is empty");
+    check(bob->groups.empty(), "bob has no groups");
+
+    const auto users = store->list();
+    check(users.size() == 2, "list size");
+    check(users[0].username_lower == "alice" && users[1].username_lower == "bob",
+          "list ordered by username");
+}
+
+void test_duplicate_username() {
+    Fixture fixture;
+    const auto store = sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+    insert_user(store->database(), "u1", "alice", "hash1", "", false);
+
+    bool threw = false;
+    try {
+        insert_user(store->database(), "u2", "ALICE", "hash2", "", false);
+    } catch (const sha::db::Error&) {
+        threw = true;
+    }
+    check(threw, "duplicate lowercased username is rejected by the schema");
+}
+
+void test_persistence_and_idempotent_migration() {
+    Fixture fixture;
+    {
+        const auto store =
+            sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+        insert_user(store->database(), "u1", "alice", "hash", "", false);
+    }
+    {
+        const auto store =
+            sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+        check(store->count() == 1, "data survives reopen");
+        check(store->find("alice").has_value(), "user found after reopen");
+    }
+}
+
+void test_newer_schema_rejected() {
+    Fixture fixture;
+    {
+        auto database = sha::db::open_sqlite(fixture.database_path.string());
+        sha::store::migrate_user_schema(*database);
+        database->exec("UPDATE meta SET value = '99' WHERE key = 'schema_version'");
+    }
+
+    bool threw = false;
+    try {
+        (void)sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+    } catch (const sha::db::Error& error) {
+        threw = true;
+        check(std::string(error.what()).find("newer than this binary") != std::string::npos,
+              "newer schema error message");
+    }
+    check(threw, "newer schema is rejected");
+}
+
+void test_database_error_reporting() {
+    Fixture fixture;
+    const auto store = sha::store::open_sqlite_user_store(fixture.database_path.string(), "corp");
+    bool threw = false;
+    try {
+        store->database().exec("SELECT * FROM table_that_does_not_exist");
+    } catch (const sha::db::Error&) {
+        threw = true;
+    }
+    check(threw, "bad SQL reports db::Error");
+}
+
+}  // namespace
+
+int main() {
+    test_empty_store();
+    test_users_and_groups();
+    test_duplicate_username();
+    test_persistence_and_idempotent_migration();
+    test_newer_schema_rejected();
+    test_database_error_reporting();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    std::puts("store tests passed");
+    return 0;
+}

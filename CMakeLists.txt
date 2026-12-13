@@ -21,18 +21,26 @@ if(NOT ARGON2_LIBRARY)
     message(FATAL_ERROR "libargon2 not found; install libargon2-dev")
 endif()
 
+find_path(SQLITE3_INCLUDE_DIR sqlite3.h)
+find_library(SQLITE3_LIBRARY sqlite3)
+if(NOT SQLITE3_LIBRARY)
+    message(FATAL_ERROR "libsqlite3 not found; install libsqlite3-dev")
+endif()
+
 add_library(sha_core STATIC
     src/cli.cpp
     src/config.cpp
     src/crypto.cpp
+    src/db_sqlite.cpp
     src/policy.cpp
+    src/store_users.cpp
     src/users.cpp
 )
 
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY})
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY})
 
 if(TARGET tomlplusplus::tomlplusplus)
     target_link_libraries(sha_core PUBLIC tomlplusplus::tomlplusplus)
@@ -76,4 +84,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_users_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME users COMMAND sha_users_test)
+
+    add_executable(sha_store_test tests/store_test.cpp)
+    target_link_libraries(sha_store_test PRIVATE sha_core)
+    target_compile_options(sha_store_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME store COMMAND sha_store_test)
 endif()
