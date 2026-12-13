@@ -16,6 +16,11 @@ admin_listen = "127.0.0.1:9091"
 # 运行数据目录：会话库、票据密钥、导出的策略文件。
 data_dir = "/var/lib/smart-http-auth"
 
+# Absolute base URL users reach this service at. Required by external_oauth:
+# the provider compares redirect_uri byte for byte.
+# 用户访问本服务的绝对基地址；external_oauth 必需（provider 逐字节比对 redirect_uri）。
+# public_url = "https://auth.example.com"
+
 [session]
 backend = "server"        # server | stateless | hybrid
 idle = "12h"              # sliding idle timeout / 滑动空闲超时
@@ -83,12 +88,20 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
 # 每个实例只允许一个外部 provider，由 external 命名空间引用。
 # [oauth.providers.corp]
 # issuer = "https://idp.example.com"
+# Explicit endpoints: OAuth 2.0 (no OpenID Connect discovery).
+# 明确写出端点；不实现 OIDC discovery。
+# authorize_url = "https://idp.example.com/oauth/authorize"
+# token_url = "https://idp.example.com/oauth/token"
+# userinfo_url = "https://idp.example.com/oauth/userinfo"
 # client_id = "smart-http-auth"
-# client_secret_env = "SHA_OAUTH_CORP_SECRET"
+# client_secret_env = "SHA_OAUTH_CORP_SECRET"   # omit for public clients (PKCE only)
 # scopes = ["openid", "email", "profile"]
+# claim_username = "preferred_username"
+# claim_groups = "groups"
 # points = 8
 # mode = "factor"           # factor | identity
 # allow_auto_link = false
+# allow_insecure_tls = false  # testing only / 仅测试用
 #
 # [namespaces.sso]
 # type = "external"

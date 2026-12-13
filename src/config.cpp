@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config.hpp"
 
+#include "expression.hpp"
+
 #include <toml++/toml.hpp>
 
 #include <algorithm>
@@ -295,6 +297,9 @@ void parse_server(const toml::table& root, Config& config, Errors& errors) {
     if (auto data_dir = get_string(*server, "data_dir", "server", errors)) {
         config.server.data_dir = *data_dir;
     }
+    if (auto public_url = get_string(*server, "public_url", "server", errors)) {
+        config.server.public_url = *public_url;
+    }
 }
 
 void parse_session(const toml::table& root, Config& config, Errors& errors) {
@@ -584,13 +589,22 @@ void parse_providers(const toml::table& root, Config& config, Errors& errors) {
 
         Provider provider;
         provider.name = name;
-        if (auto issuer = require_string(*table, "issuer", where, errors)) {
+        if (auto issuer = get_string(*table, "issuer", where, errors)) {
             provider.issuer = *issuer;
+        }
+        if (auto url = get_string(*table, "authorize_url", where, errors)) {
+            provider.authorize_url = *url;
+        }
+        if (auto url = get_string(*table, "token_url", where, errors)) {
+            provider.token_url = *url;
+        }
+        if (auto url = get_string(*table, "userinfo_url", where, errors)) {
+            provider.userinfo_url = *url;
         }
         if (auto client_id = require_string(*table, "client_id", where, errors)) {
             provider.client_id = *client_id;
         }
-        if (auto secret = require_string(*table, "client_secret_env", where, errors)) {
+        if (auto secret = get_string(*table, "client_secret_env", where, errors)) {
             provider.client_secret_env = *secret;
         }
         if (auto scopes = get_string_array(*table, "scopes", where, errors)) {
@@ -613,6 +627,15 @@ void parse_providers(const toml::table& root, Config& config, Errors& errors) {
         }
         if (auto auto_link = get_bool(*table, "allow_auto_link", where, errors)) {
             provider.auto_link = *auto_link;
+        }
+        if (auto claim = get_string(*table, "claim_username", where, errors)) {
+            provider.claim_username = *claim;
+        }
+        if (auto claim = get_string(*table, "claim_groups", where, errors)) {
+            provider.claim_groups = *claim;
+        }
+        if (auto insecure = get_bool(*table, "allow_insecure_tls", where, errors)) {
+            provider.allow_insecure_tls = *insecure;
         }
 
         config.providers.emplace(name, std::move(provider));
@@ -808,6 +831,22 @@ Site parse_site(const toml::table& table, const std::string& file, Errors& error
     return site;
 }
 
+bool is_http_url(std::string_view url) {
+    const std::size_t scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos) {
+        return false;
+    }
+    const std::string_view scheme = url.substr(0, scheme_end);
+    if (scheme != "http" && scheme != "https") {
+        return false;
+    }
+    const std::string_view rest = url.substr(scheme_end + 3);
+    const std::size_t authority_end = rest.find_first_of("/?#");
+    const std::string_view authority =
+        rest.substr(0, authority_end == std::string_view::npos ? rest.size() : authority_end);
+    return !authority.empty() && authority.find('@') == std::string_view::npos;
+}
+
 void validate(Config& config, Errors& errors) {
     std::set<std::string> site_ids;
     std::set<std::string> hosts;
@@ -899,6 +938,21 @@ void validate(Config& config, Errors& errors) {
                                     " uses mode external_oauth but namespace " + ns->name + " is " +
                                     std::string(to_string(ns->type)));
                 }
+                if (!site.match.has_value()) {
+                    add(errors, "site " + site.id +
+                                    " uses mode external_oauth and needs a match expression");
+                } else {
+                    try {
+                        expression::validate(*site.match);
+                    } catch (const std::exception& error) {
+                        add(errors, "site " + site.id + " has an invalid match expression: " +
+                                        error.what());
+                    }
+                }
+                if (config.server.public_url.empty()) {
+                    add(errors, "site " + site.id +
+                                    " uses mode external_oauth but server.public_url is not set");
+                }
                 break;
         }
 
@@ -929,6 +983,34 @@ void validate(Config& config, Errors& errors) {
                                 ns.provider);
             }
         }
+    }
+    for (const auto& [name, provider] : config.providers) {
+        const std::string where = "oauth.providers." + name;
+        if (provider.authorize_url.empty()) {
+            add(errors, where + ".authorize_url is required");
+        } else if (!is_http_url(provider.authorize_url)) {
+            add(errors, where + ".authorize_url must be an absolute http(s) URL");
+        }
+        if (provider.token_url.empty()) {
+            add(errors, where + ".token_url is required");
+        } else if (!is_http_url(provider.token_url)) {
+            add(errors, where + ".token_url must be an absolute http(s) URL");
+        }
+        if (provider.userinfo_url.empty()) {
+            add(errors, where + ".userinfo_url is required");
+        } else if (!is_http_url(provider.userinfo_url)) {
+            add(errors, where + ".userinfo_url must be an absolute http(s) URL");
+        }
+        if (provider.claim_username.empty()) {
+            add(errors, where + ".claim_username must not be empty");
+        }
+        if (provider.claim_groups.empty()) {
+            add(errors, where + ".claim_groups must not be empty");
+        }
+    }
+    if (has_external_namespace && !config.server.public_url.empty() &&
+        !is_http_url(config.server.public_url)) {
+        add(errors, "server.public_url must be an absolute http(s) URL");
     }
     if (has_external_namespace && config.providers.size() > 1) {
         add(errors,

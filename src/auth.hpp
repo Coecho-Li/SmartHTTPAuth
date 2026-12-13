@@ -89,6 +89,29 @@ struct PasswordChangeResult {
     std::string detail;
 };
 
+// Begins an external_oauth login: builds the authorization URL and the
+// sealed cookie that carries the PKCE verifier and the return path.
+struct OAuthStartResult {
+    enum class Status { Ok, NotConfigured, Internal };
+    Status status = Status::Internal;
+    std::string url;
+    std::string state_cookie;
+    std::string detail;
+};
+
+// Completes an external_oauth login. The sealed cookie is verified against the
+// `state` query parameter before the code is redeemed.
+struct ExternalLoginResult {
+    enum class Status { Ok, Rejected, InvalidRequest, RateLimited, Internal };
+    Status status = Status::Internal;
+    std::string session_id;
+    std::string site_id;
+    std::string cookie_name;
+    std::string redirect;
+    std::string username;
+    std::string detail;
+};
+
 struct AuthzResult {
     AuthzStatus status = AuthzStatus::LoginRequired;
     users::User user;
@@ -209,6 +232,18 @@ class Service {
                                              const RequestContext& context,
                                              std::int64_t now);
 
+    // External OAuth entry points. `complete_external_login` finds the site
+    // from the sealed state cookie, so the callback does not depend on the
+    // provider echoing a site identifier.
+    OAuthStartResult begin_external_login(const config::Site& site,
+                                          std::string_view redirect,
+                                          std::int64_t now);
+    ExternalLoginResult complete_external_login(std::string_view code,
+                                                std::string_view state,
+                                                std::string_view state_cookie,
+                                                const RequestContext& context,
+                                                std::int64_t now);
+
     bool logout(std::string_view session_id);
 
     // Cookie shared by every site that uses the same sso_group/namespace.
@@ -268,9 +303,17 @@ class Service {
     std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
     std::mutex ticket_mutex_;
     std::optional<std::string> ticket_key_;
+    std::mutex external_mutex_;
+    std::optional<std::string> external_key_;
 
     // Loads (or creates) the ticket signing key; callers hold ticket_mutex_.
     const std::string& ticket_key_locked();
+
+    // Loads (or creates) the OAuth state encryption key; callers hold
+    // external_mutex_.
+    const std::string& external_key_locked();
+
+    const config::Provider& provider_for(const config::Site& site) const;
 };
 
 // Lowercases a Host header and strips the port.

@@ -251,7 +251,7 @@ std::string random_token(std::size_t bytes) {
     return base64url_encode(random_bytes(bytes));
 }
 
-std::string sha256_hex(std::string_view data) {
+std::string sha256(std::string_view data) {
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length = 0;
 
@@ -266,13 +266,17 @@ std::string sha256_hex(std::string_view data) {
     if (!ok) {
         throw std::runtime_error("sha256 failed");
     }
+    return std::string(reinterpret_cast<const char*>(digest), length);
+}
 
+std::string sha256_hex(std::string_view data) {
+    const std::string digest = sha256(data);
     static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
-    out.reserve(length * 2);
-    for (unsigned int i = 0; i < length; ++i) {
-        out.push_back(kHex[digest[i] >> 4]);
-        out.push_back(kHex[digest[i] & 0x0F]);
+    out.reserve(digest.size() * 2);
+    for (const unsigned char byte : digest) {
+        out.push_back(kHex[byte >> 4]);
+        out.push_back(kHex[byte & 0x0F]);
     }
     return out;
 }

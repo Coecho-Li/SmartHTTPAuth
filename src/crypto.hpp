@@ -42,6 +42,9 @@ std::string random_token(std::size_t bytes = 32);
 std::string base64url_encode(std::string_view data);
 std::string base64url_decode(std::string_view text);
 
+// Raw 32 byte SHA-256 digest.
+std::string sha256(std::string_view data);
+
 // Lowercase hex SHA-256 digest.
 std::string sha256_hex(std::string_view data);
 

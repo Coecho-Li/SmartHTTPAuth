@@ -79,10 +79,21 @@ struct Site {
 
 struct Provider {
     std::string name;
-    std::string issuer;
+    std::string issuer;  // informational / future OIDC discovery
+    // Explicit endpoints: the service speaks plain OAuth 2.0 and does not
+    // implement OpenID Connect discovery yet.
+    std::string authorize_url;
+    std::string token_url;
+    std::string userinfo_url;
     std::string client_id;
-    std::string client_secret_env;
+    std::string client_secret_env;  // empty for public clients (PKCE only)
     std::vector<std::string> scopes;
+    // Claim names. `sub` and `email`/`email_verified` are fixed because they
+    // are part of the OAuth identity conventions the service relies on.
+    std::string claim_username = "username";
+    std::string claim_groups = "groups";
+    // Testing only: accept self-signed TLS certificates from this provider.
+    bool allow_insecure_tls = false;
     int points = -1;  // -1 means "not configured"
     ProviderMode mode = ProviderMode::Factor;
     bool auto_link = false;
@@ -106,6 +117,9 @@ struct ServerSettings {
     std::string listen = "unix:/run/smart-http-auth/auth.sock";
     std::optional<std::string> admin_listen = std::string("127.0.0.1:9091");
     std::string data_dir = "/var/lib/smart-http-auth";
+    // Absolute base URL users reach this service at. Needed for external OAuth
+    // because the provider compares the redirect_uri byte for byte.
+    std::string public_url;
 };
 
 struct SessionSettings {

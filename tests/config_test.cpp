@@ -389,8 +389,14 @@ namespace = "sso"
 void test_external_site_does_not_need_policy() {
     Fixture fixture;
     fixture.write_main(R"toml(
+[server]
+public_url = "https://auth.example.com"
+
 [oauth.providers.corp]
 issuer = "https://idp.example.com"
+authorize_url = "https://idp.example.com/authorize"
+token_url = "https://idp.example.com/token"
+userinfo_url = "https://idp.example.com/userinfo"
 client_id = "abc"
 client_secret_env = "CORP_SECRET"
 points = 8
@@ -402,10 +408,56 @@ provider = "corp"
     fixture.write_site("portal", R"toml(
 mode = "external_oauth"
 namespace = "sso"
+match = "email_verified && groups.contains(\"staff\")"
 )toml");
     const auto config = fixture.load();
     check(config.sites.size() == 1, "external site loaded");
     check(config.sites.front().policy.default_threshold == 0, "external policy defaults to 0");
+}
+
+void test_external_requires_match_and_public_url() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[oauth.providers.corp]
+authorize_url = "https://idp.example.com/authorize"
+token_url = "https://idp.example.com/token"
+userinfo_url = "https://idp.example.com/userinfo"
+client_id = "abc"
+
+[namespaces.sso]
+type = "external"
+provider = "corp"
+)toml");
+    fixture.write_site("portal", R"toml(
+mode = "external_oauth"
+namespace = "sso"
+)toml");
+    expect_error(fixture, "needs a match expression", "external site without match");
+    expect_error(fixture, "server.public_url is not set", "external site without public_url");
+}
+
+void test_external_match_syntax() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+public_url = "https://auth.example.com"
+
+[oauth.providers.corp]
+authorize_url = "https://idp.example.com/authorize"
+token_url = "https://idp.example.com/token"
+userinfo_url = "https://idp.example.com/userinfo"
+client_id = "abc"
+
+[namespaces.sso]
+type = "external"
+provider = "corp"
+)toml");
+    fixture.write_site("portal", R"toml(
+mode = "external_oauth"
+namespace = "sso"
+match = "groups.contains(1)"
+)toml");
+    expect_error(fixture, "invalid match expression", "invalid external match");
 }
 
 void test_duplicate_site_id() {
@@ -619,6 +671,8 @@ int main() {
     test_unknown_sso_group();
     test_external_needs_provider();
     test_external_site_does_not_need_policy();
+    test_external_requires_match_and_public_url();
+    test_external_match_syntax();
     test_duplicate_site_id();
     test_duplicate_host();
     test_mixed_csv_namespace_rejected();

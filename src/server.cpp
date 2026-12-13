@@ -632,15 +632,33 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (info.path == "/auth/health") {
             return make_response(http::status::ok, version, "ok", "text/plain; charset=utf-8");
         }
+        if (info.path == "/auth/oauth/start") {
+            if (request.method() != http::verb::get) {
+                return make_response(http::status::method_not_allowed, version,
+                                     "method not allowed", "text/plain; charset=utf-8");
+            }
+            return start_external_login(site, info.query, version, request);
+        }
+        if (info.path == "/auth/oauth/callback") {
+            if (request.method() != http::verb::get) {
+                return make_response(http::status::method_not_allowed, version,
+                                     "method not allowed", "text/plain; charset=utf-8");
+            }
+            return finish_external_login(info.query, context, version, request);
+        }
         if (info.path == "/auth/login") {
             if (site == nullptr || site->mode == config::SiteMode::Basic) {
                 return make_response(http::status::not_found, version, "unknown site",
                                      "text/plain; charset=utf-8");
             }
             if (site->mode == config::SiteMode::ExternalOAuth) {
-                return make_response(http::status::not_implemented, version,
-                                     "external oauth is not implemented yet",
-                                     "text/plain; charset=utf-8");
+                if (request.method() != http::verb::get) {
+                    return make_response(http::status::method_not_allowed, version,
+                                         "method not allowed", "text/plain; charset=utf-8");
+                }
+                const std::string rd =
+                    safe_redirect(form_or_query(info.query, "rd").value_or("/"));
+                return redirect_response("/auth/oauth/start?rd=" + url_encode(rd), version);
             }
             if (request.method() == http::verb::get) {
                 return show_login(*site, info.query, context, version, request);
@@ -1342,6 +1360,93 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         auto response = make_response(http::status::unauthorized, version, "unauthorized",
                                       "text/plain; charset=utf-8");
         return response;
+    }
+
+    http::response<http::string_body> start_external_login(
+        const config::Site* site, std::string_view query, unsigned version,
+        const http::request<http::string_body>& request) {
+        if (site == nullptr || site->mode != config::SiteMode::ExternalOAuth) {
+            return make_response(http::status::not_found, version, "unknown site",
+                                 "text/plain; charset=utf-8");
+        }
+        const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
+        const auto result = service_->begin_external_login(*site, rd, now_ms());
+        if (result.status != auth::OAuthStartResult::Status::Ok) {
+            return make_response(http::status::bad_gateway, version,
+                                 "cannot start external login", "text/plain; charset=utf-8");
+        }
+        auto response = redirect_response(result.url, version);
+        response.set(http::field::set_cookie,
+                     cookie_header("sha_oauth", result.state_cookie, "/auth", 600,
+                                   request_is_secure(request), true));
+        response.set("Cache-Control", "no-store");
+        response.set("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    http::response<http::string_body> finish_external_login(
+        std::string_view query, const auth::RequestContext& context, unsigned version,
+        const http::request<http::string_body>& request) {
+        const bool secure = request_is_secure(request);
+        std::string state_cookie;
+        const auto header = request[http::field::cookie];
+        if (!header.empty()) {
+            state_cookie = cookie_value(std::string_view(header.data(), header.size()),
+                                        "sha_oauth")
+                               .value_or(std::string{});
+        }
+
+        const auto clear_state = [&](http::response<http::string_body> response) {
+            response.insert(http::field::set_cookie,
+                            cookie_header("sha_oauth", "", "/auth", 0, secure, true));
+            response.set("Cache-Control", "no-store");
+            return response;
+        };
+
+        const std::string provider_error = form_or_query(query, "error").value_or("");
+        if (!provider_error.empty()) {
+            return clear_state(make_response(http::status::forbidden, version,
+                                             "external login was not completed",
+                                             "text/plain; charset=utf-8"));
+        }
+
+        const std::string code = form_or_query(query, "code").value_or("");
+        const std::string state = form_or_query(query, "state").value_or("");
+        auto result =
+            service_->complete_external_login(code, state, state_cookie, context, now_ms());
+
+        if (result.status != auth::ExternalLoginResult::Status::Ok) {
+            http::status status = http::status::bad_request;
+            if (result.status == auth::ExternalLoginResult::Status::Rejected) {
+                status = http::status::forbidden;
+            } else if (result.status == auth::ExternalLoginResult::Status::RateLimited) {
+                status = http::status::too_many_requests;
+            } else if (result.status == auth::ExternalLoginResult::Status::Internal) {
+                status = http::status::bad_gateway;
+            }
+            return clear_state(make_response(status, version, "external login failed",
+                                             "text/plain; charset=utf-8"));
+        }
+
+        const config::Site* site = nullptr;
+        for (const config::Site& candidate : service_->config().sites) {
+            if (candidate.id == result.site_id) {
+                site = &candidate;
+                break;
+            }
+        }
+        if (site == nullptr) {
+            return clear_state(make_response(http::status::internal_server_error, version,
+                                             "external login failed",
+                                             "text/plain; charset=utf-8"));
+        }
+
+        auto response = redirect_response(result.redirect, version);
+        response.insert(http::field::set_cookie,
+                        cookie_header(result.cookie_name, result.session_id, "/", std::nullopt,
+                                      secure, true));
+        add_ticket_cookie(*site, result.session_id, response, secure);
+        return clear_state(response);
     }
 
     http::response<http::string_body> logout(const config::Site* site,

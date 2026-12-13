@@ -34,7 +34,7 @@ if(NOT MARIADB_LIBRARY)
 endif()
 
 find_package(Boost 1.74 REQUIRED)
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
 find_package(Threads REQUIRED)
 
 add_library(sha_core STATIC
@@ -45,7 +45,11 @@ add_library(sha_core STATIC
     src/crypto.cpp
     src/db_mysql.cpp
     src/db_sqlite.cpp
+    src/expression.cpp
+    src/http_client.cpp
+    src/json.cpp
     src/mfa.cpp
+    src/oauth.cpp
     src/otp.cpp
     src/policy.cpp
     src/rate_limit.cpp
@@ -63,8 +67,8 @@ add_library(sha_core STATIC
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY} OpenSSL::Crypto
-    Boost::headers Threads::Threads)
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY}
+    OpenSSL::Crypto OpenSSL::SSL Boost::headers Threads::Threads)
 if(MARIADB_INCLUDE_DIR)
     target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
 endif()
@@ -171,4 +175,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_admin_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME admin COMMAND sha_admin_test)
+
+    add_executable(sha_oauth_test tests/oauth_test.cpp)
+    target_link_libraries(sha_oauth_test PRIVATE sha_core)
+    target_compile_options(sha_oauth_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME oauth COMMAND sha_oauth_test)
 endif()
