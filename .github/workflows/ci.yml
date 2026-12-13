@@ -61,6 +61,9 @@ jobs:
       - name: Check example configuration
         run: build/smart-http-auth check-config --config examples/config.toml
 
+      - name: Strip binaries
+        run: strip --strip-unneeded build/smart-http-auth build/sha_*_test
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -82,4 +85,5 @@ jobs:
             build/sha_ticket_test
             build/sha_runtime_test
             build/sha_admin_test
+            build/sha_oauth_test
           if-no-files-found: error
