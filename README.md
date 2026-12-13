@@ -64,6 +64,7 @@ removed:
 ```sh
 docker run -d --name sha-test \
   --cpus=1 --memory=512m --memory-swap=512m --pids-limit=256 \
+  --add-host srv-d4-sql:100.64.0.5 \
   debian:trixie sleep infinity
 
 docker cp smart-http-auth sha-test:/usr/local/bin/

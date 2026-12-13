@@ -23,8 +23,10 @@
 5. **不要污染主机。**
    不装系统包、不写系统目录、不启系统服务、不改全局配置；所有临时文件放 `/tmp/opencode`。
 
-6. **数据库测试账号等待用户提供。**
-   在拿到账号前只做 SQLite；不要猜测或写死任何真实连接信息。
+6. **共享数据库只碰自己的 schema。**
+   PostgreSQL 测试库为 `srv-d4-sql` 上的 `test` 库（用户 `test`/`test`）。集成测试只能使用
+   自己生成的 `sha_test_<pid>_<时间戳>` schema，结束时只 `DROP` 这个 schema；绝不删表、
+   不写 `public`、不碰别人的对象。MySQL 本地测试库尚未申请，继续用 CI service。
 
 ## 1. CI
 
@@ -56,8 +58,12 @@ docker run -d --name sha-test \
   --cpus=1 \
   --memory=512m --memory-swap=512m \
   --pids-limit=256 \
+  --add-host srv-d4-sql:100.64.0.5 \
   debian:trixie sleep infinity
 ```
+
+- `--add-host` 把共享 PostgreSQL 主机名映射进容器（IP 以主机 `getent hosts srv-d4-sql`
+  为准）；已存在的 `sha-test` 可直接在 `/etc/hosts` 里追加同样的映射。
 
 - 容器名固定 `sha-test`。
 - **不要删除**；即使测试结束也保留。
@@ -90,7 +96,8 @@ docker exec sha-test /opt/sha-tests/run_integration.sh
 | 集成 | nginx `auth_request`：basic / mixed / external | 容器（nginx + 本服务） |
 | 集成 | njs `ticket`：验签、过期、步进、重签 | 容器（nginx + njs） |
 | 数据库 | SQLite | 容器 |
-| 数据库 | MySQL / PostgreSQL | CI services；或用户提供测试账号后在本机容器 |
+| 数据库 | MySQL | CI service（`mariadb:11.8`） |
+| 数据库 | PostgreSQL | 本机容器，`SHA_TEST_PG_DSN=postgres://test:test@srv-d4-sql:5432/test`，测试自建 schema |
 | 高可用 | 两个实例共享同一数据库 | CI services |
 
 512 MB 限制下：
