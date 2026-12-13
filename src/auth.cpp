@@ -285,6 +285,69 @@ AuthzResult Service::authorize(const config::Site& site,
     return result;
 }
 
+AuthzResult Service::authorize_basic(const config::Site& site,
+                                     std::string_view username,
+                                     std::string_view password,
+                                     std::string_view raw_path,
+                                     const RequestContext& context,
+                                     std::int64_t now) {
+    AuthzResult result;
+    const std::string key = "basic|" + site.id + "|" + context.ip;
+    if (limiter_.blocked(key, now)) {
+        result.status = AuthzStatus::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    users::UserSource& source = source_for(site.ns);
+    const auto found = source.find(username);
+    if (!found.has_value()) {
+        limiter_.record_failure(key, now);
+        audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
+        result.detail = "unknown user";
+        return result;
+    }
+
+    const crypto::PasswordCheck check = crypto::verify_password(password, found->password_hash);
+    if (check != crypto::PasswordCheck::Match) {
+        limiter_.record_failure(key, now);
+        audit(site, &*found, username, "login", "failure", context,
+              check == crypto::PasswordCheck::Unsupported ? "unsupported hash" : "bad password",
+              now);
+        result.detail = "bad password";
+        return result;
+    }
+
+    if (found->disabled) {
+        audit(site, &*found, username, "login", "denied", context, "user disabled", now);
+        result.status = AuthzStatus::Forbidden;
+        result.detail = "user disabled";
+        return result;
+    }
+
+    limiter_.reset(key);
+
+    policy::Evaluation evaluation;
+    try {
+        evaluation = policy::evaluate(site.policy, raw_path, 0, found->groups, found->username,
+                                      false);
+    } catch (const std::exception& error) {
+        result.status = AuthzStatus::BadRequest;
+        result.detail = error.what();
+        return result;
+    }
+
+    result.user = *found;
+    result.required_threshold = evaluation.required_threshold;
+    if (evaluation.outcome == policy::Outcome::AclDenied) {
+        result.status = AuthzStatus::Forbidden;
+        result.detail = "acl denied";
+        return result;
+    }
+    result.status = AuthzStatus::Allow;
+    return result;
+}
+
 bool Service::logout(std::string_view session_id) {
     if (session_id.empty()) {
         return false;

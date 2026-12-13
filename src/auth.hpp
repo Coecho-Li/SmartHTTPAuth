@@ -44,6 +44,7 @@ enum class AuthzStatus {
     Allow,
     LoginRequired,  // missing/expired session, or score below the threshold
     Forbidden,      // ACL or policy denial
+    RateLimited,    // too many failed credential attempts
     BadRequest,     // malformed path
 };
 
@@ -79,6 +80,15 @@ class Service {
                           std::string_view raw_path,
                           const RequestContext& context,
                           std::int64_t now);
+
+    // Basic sites have no login page: credentials arrive on every request and
+    // no session is created. Still applies the ACL from the policy.
+    AuthzResult authorize_basic(const config::Site& site,
+                                std::string_view username,
+                                std::string_view password,
+                                std::string_view raw_path,
+                                const RequestContext& context,
+                                std::int64_t now);
 
     bool logout(std::string_view session_id);
 

@@ -33,7 +33,9 @@ if(NOT MARIADB_LIBRARY)
     message(FATAL_ERROR "libmariadb not found; install libmariadb-dev")
 endif()
 
+find_package(Boost 1.74 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(Threads REQUIRED)
 
 add_library(sha_core STATIC
     src/auth.cpp
@@ -44,6 +46,7 @@ add_library(sha_core STATIC
     src/db_sqlite.cpp
     src/policy.cpp
     src/rate_limit.cpp
+    src/server.cpp
     src/session.cpp
     src/store_system.cpp
     src/store_users.cpp
@@ -53,7 +56,8 @@ add_library(sha_core STATIC
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY} OpenSSL::Crypto)
+target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY} OpenSSL::Crypto
+    Boost::headers Threads::Threads)
 if(MARIADB_INCLUDE_DIR)
     target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
 endif()
@@ -118,4 +122,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_auth_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME auth COMMAND sha_auth_test)
+
+    add_executable(sha_server_test tests/server_test.cpp)
+    target_link_libraries(sha_server_test PRIVATE sha_core)
+    target_compile_options(sha_server_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME server COMMAND sha_server_test)
 endif()

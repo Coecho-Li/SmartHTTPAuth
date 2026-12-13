@@ -59,16 +59,16 @@ Status Manager::validate(std::string_view id, std::int64_t now, store::SessionRe
 
     const auto cached = cache_.find(std::string(id));
     store::SessionRecord record;
-    bool resolved = false;
+    // Timestamp of the last time the database confirmed this row. Keeping it
+    // (instead of `now`) on cache hits is what forces a periodic re-read.
+    std::int64_t checked_at = now;
 
     if (cached != cache_.end() &&
         now - cached->second.checked_at < millis(settings_.slide_interval)) {
         record = cached->second.record;
+        checked_at = cached->second.checked_at;
         order_.splice(order_.begin(), order_, cached->second.position);
-        resolved = true;
-    }
-
-    if (!resolved) {
+    } else {
         const auto loaded = store_->find_session(id);
         if (!loaded.has_value()) {
             drop(id);
@@ -102,9 +102,11 @@ Status Manager::validate(std::string_view id, std::int64_t now, store::SessionRe
             return Status::Revoked;
         }
         record.last_seen = now;
+        // A successful slide also re-confirmed the row.
+        checked_at = now;
     }
 
-    put(record, now);
+    put(record, checked_at);
     if (out != nullptr) {
         *out = record;
     }

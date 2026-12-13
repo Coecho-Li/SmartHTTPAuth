@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "auth.hpp"
+#include "server.hpp"
+#include "store_system.hpp"
+
+#include "crypto.hpp"
+
+#include <unistd.h>
+
+#include <boost/asio/connect.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <utility>
+#include <string_view>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace beast = boost::beast;
+namespace http = beast::http;
+namespace net = boost::asio;
+using tcp = net::ip::tcp;
+using namespace std::chrono_literals;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const char* message, const std::string& detail = {}) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s", message);
+        if (!detail.empty()) {
+            std::fprintf(stderr, " (%s)", detail.c_str());
+        }
+        std::fputc('\n', stderr);
+        ++failures;
+    }
+}
+
+struct Target {
+    std::string host;
+    std::string port;
+};
+
+Target parse_target(const std::string& address) {
+    Target target;
+    // tcp:host:port
+    const std::string rest = address.substr(4);
+    const std::size_t colon = rest.rfind(':');
+    target.host = rest.substr(0, colon);
+    target.port = rest.substr(colon + 1);
+    return target;
+}
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
+http::response<http::string_body> send(const Target& target, http::verb method,
+                                       const std::string& path, const std::string& body,
+                                       Headers headers = {}) {
+    net::io_context ioc;
+    tcp::resolver resolver(ioc);
+    beast::tcp_stream stream(ioc);
+
+    const auto results = resolver.resolve(target.host, target.port);
+    stream.connect(results);
+
+    http::request<http::string_body> request{method, path, 11};
+    request.set(http::field::host, target.host);
+    request.set(http::field::connection, "close");
+    request.set(http::field::user_agent, "sha-test");
+    for (const auto& [name, value] : headers) {
+        request.set(name, value);
+    }
+    if (!body.empty()) {
+        request.set(http::field::content_type, "application/x-www-form-urlencoded");
+        request.body() = body;
+    }
+    request.prepare_payload();
+
+    http::write(stream, request);
+
+    beast::flat_buffer buffer;
+    http::response<http::string_body> response;
+    http::read(stream, buffer, response);
+
+    beast::error_code error;
+    stream.socket().shutdown(tcp::socket::shutdown_both, error);
+    return response;
+}
+
+std::string header(const http::response<http::string_body>& response,
+                   std::string_view name) {
+    const auto it = response.base().find(name);
+    if (it == response.base().end()) {
+        return {};
+    }
+    return std::string(it->value());
+}
+
+std::string header(const http::response<http::string_body>& response, http::field field) {
+    const auto it = response.base().find(field);
+    if (it == response.base().end()) {
+        return {};
+    }
+    return std::string(it->value());
+}
+
+// First `name=value` pair of the first Set-Cookie header, without attributes.
+std::string set_cookie_value(const http::response<http::string_body>& response,
+                             const std::string& name) {
+    const auto it = response.base().find(http::field::set_cookie);
+    if (it == response.base().end()) {
+        return {};
+    }
+    const std::string cookie(it->value());
+    const std::size_t equals = cookie.find('=');
+    const std::size_t semicolon = cookie.find(';');
+    if (equals == std::string::npos || cookie.substr(0, equals) != name) {
+        return {};
+    }
+    return cookie.substr(equals + 1, semicolon == std::string::npos
+                                         ? std::string::npos
+                                         : semicolon - (equals + 1));
+}
+
+struct Fixture {
+    fs::path root;
+    std::shared_ptr<sha::store::SystemStore> system;
+    sha::config::Config config;
+
+    Fixture() {
+        static int counter = 0;
+        root = fs::temp_directory_path() /
+               ("sha-server-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+        fs::create_directories(root);
+
+        system =
+            sha::store::open_sqlite_system_store((root / "system.db").string());
+
+        sha::config::InlineUser alice;
+        alice.username = "Alice";
+        alice.password_hash = sha::crypto::hash_password("alice-secret");
+        alice.groups = {"ops", "staff"};
+
+        sha::config::Namespace ns;
+        ns.name = "corp";
+        ns.type = sha::config::NamespaceType::Mixed;
+        ns.store = sha::config::Store::Inline;
+        ns.inline_user = alice;
+        config.namespaces.emplace("corp", ns);
+
+        sha::policy::Rule private_rule;
+        private_rule.path = "/private";
+        private_rule.threshold = 2;
+        sha::policy::Rule admin_rule;
+        admin_rule.path = "/admin";
+        admin_rule.threshold = 3;
+        sha::policy::Rule ops_rule;
+        ops_rule.path = "/ops";
+        ops_rule.allow_groups = std::vector<std::string>{"ops"};
+        sha::policy::Rule staff_rule;
+        staff_rule.path = "/staff";
+        staff_rule.allow_groups = std::vector<std::string>{"admins"};
+
+        sha::config::Site site;
+        site.id = "blog";
+        site.hosts = {"blog.example"};
+        site.mode = sha::config::SiteMode::Mixed;
+        site.ns = "corp";
+        site.policy = sha::policy::build(0, {private_rule, admin_rule, ops_rule, staff_rule});
+        site.identity_headers = {
+            {"X-Auth-User", "{user}"},
+            {"X-Auth-Groups", "{groups}"},
+            {"X-Auth-Score", "{score}"},
+        };
+        config.sites.push_back(site);
+
+        config.points = {{"password", 2}};
+        config.server.listen = "tcp:127.0.0.1:0";
+        config.security.rate_limit_attempts = 100;
+    }
+
+    ~Fixture() {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+
+    sha::config::Config make_config() const { return config; }
+};
+
+void test_login_flow() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    sha::server::Server server(service);
+
+    check(server.bound().size() == 1, "one listener bound");
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    // Health.
+    const auto health = send(target, http::verb::get, "/auth/health", "");
+    check(health.result() == http::status::ok, "health endpoint answers");
+
+    // Unknown host.
+    const auto unknown =
+        send(target, http::verb::get, "/auth/login", "", {{"Host", "nowhere.example"}});
+    check(unknown.result() == http::status::not_found, "unknown host is rejected");
+
+    // Login page.
+    const auto page = send(target, http::verb::get, "/auth/login?rd=%2Fprivate", "",
+                           {{"Host", "blog.example"}});
+    check(page.result() == http::status::ok, "login page is served");
+    const std::string csrf = set_cookie_value(page, "sha_csrf");
+    check(!csrf.empty(), "login page sets a csrf cookie");
+    check(page.body().find("name=\"csrf\"") != std::string::npos, "form carries the csrf token");
+    check(page.body().find("记住我") != std::string::npos, "mixed sites offer remember me");
+
+    // Wrong password.
+    const auto wrong = send(
+        target, http::verb::post, "/auth/login",
+        "username=alice&password=nope&rd=%2Fprivate&csrf=" + csrf,
+        {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(wrong.result() == http::status::unauthorized, "wrong password is refused");
+
+    // Correct password.
+    const auto login = send(target, http::verb::post, "/auth/login",
+                            "username=Alice&password=alice-secret&rd=%2Fprivate&csrf=" + csrf +
+                                "&remember=1",
+                            {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(login.result() == http::status::found, "login redirects");
+    check(header(login, http::field::location) == "/private", "login returns to rd");
+    const std::string session = set_cookie_value(login, "sha_corp");
+    check(!session.empty(), "login sets the session cookie");
+    check(header(login, http::field::set_cookie).find("Max-Age=") != std::string::npos,
+          "remember me sets a max age");
+
+    // Authorized request, score reaches /private (2 >= 2).
+    const auto ok = send(target, http::verb::get, "/_auth", "",
+                         {{"X-Original-URI", "/private/index.html"},
+                          {"Cookie", "sha_corp=" + session}});
+    check(ok.result() == http::status::ok, "session passes the threshold");
+    check(header(ok, "X-Auth-User") == "Alice", "identity user header");
+    check(header(ok, "X-Auth-Score") == "2", "identity score header");
+    check(header(ok, "X-Auth-Groups") == "ops,staff", "identity groups header");
+
+    // Score below /admin threshold (2 < 3).
+    const auto step_up = send(target, http::verb::get, "/_auth", "",
+                              {{"X-Original-URI", "/admin"}, {"Cookie", "sha_corp=" + session}});
+    check(step_up.result() == http::status::unauthorized, "higher threshold needs step-up");
+
+    // ACL allows the ops group.
+    const auto acl_ok = send(target, http::verb::get, "/_auth", "",
+                             {{"X-Original-URI", "/ops"}, {"Cookie", "sha_corp=" + session}});
+    check(acl_ok.result() == http::status::ok, "group acl allows the ops group");
+
+    // ACL denies because Alice is not in admins.
+    const auto acl_denied = send(target, http::verb::get, "/_auth", "",
+                                 {{"X-Original-URI", "/staff"}, {"Cookie", "sha_corp=" + session}});
+    check(acl_denied.result() == http::status::forbidden, "group acl denies other groups");
+
+    // No session cookie.
+    const auto anonymous =
+        send(target, http::verb::get, "/_auth", "", {{"X-Original-URI", "/private"}});
+    check(anonymous.result() == http::status::unauthorized, "anonymous request needs login");
+
+    // Logout revokes the session.
+    const auto logout = send(target, http::verb::get, "/auth/logout?rd=%2F", "",
+                             {{"Cookie", "sha_corp=" + session}});
+    check(logout.result() == http::status::found, "logout redirects");
+    check(set_cookie_value(logout, "sha_corp").empty(), "logout clears the cookie");
+    const auto after_logout = send(target, http::verb::get, "/_auth", "",
+                                   {{"X-Original-URI", "/private"},
+                                    {"Cookie", "sha_corp=" + session}});
+    check(after_logout.result() == http::status::unauthorized, "logout revokes the session");
+
+    server.stop();
+    worker.join();
+}
+
+void test_csrf_and_open_redirect() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    sha::server::Server server(service);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    // Missing csrf cookie.
+    const auto no_csrf = send(target, http::verb::post, "/auth/login",
+                              "username=Alice&password=alice-secret&rd=%2Fprivate&csrf=x",
+                              {{"Host", "blog.example"}});
+    check(no_csrf.result() == http::status::forbidden, "csrf is enforced");
+
+    const auto page = send(target, http::verb::get, "/auth/login?rd=%2F%2Fevil.example", "",
+                           {{"Host", "blog.example"}});
+    const std::string csrf = set_cookie_value(page, "sha_csrf");
+    check(!csrf.empty(), "login page still serves a csrf cookie");
+
+    const auto login = send(target, http::verb::post, "/auth/login",
+                            "username=Alice&password=alice-secret&rd=%2F%2Fevil.example&csrf=" +
+                                csrf,
+                            {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(login.result() == http::status::found, "login succeeds");
+    check(header(login, http::field::location) == "/", "absolute redirects fall back to /");
+
+    server.stop();
+    worker.join();
+}
+
+void test_basic_mode() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    sha::config::Site basic = config.sites.front();
+    basic.mode = sha::config::SiteMode::Basic;
+    basic.hosts = {"basic.example"};
+    basic.policy = sha::policy::build(0, {});
+    config.sites.push_back(basic);
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    sha::server::Server server(service);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    const std::string token = sha::crypto::base64url_encode("Alice:alice-secret");
+    const auto ok = send(target, http::verb::get, "/_auth", "",
+                         {{"Host", "basic.example"},
+                          {"X-Original-URI", "/"},
+                          {"Authorization", "Basic " + token}});
+    check(ok.result() == http::status::ok, "valid basic credentials are accepted");
+    check(header(ok, "X-Auth-User") == "Alice", "basic mode fills identity headers");
+
+    const std::string bad = sha::crypto::base64url_encode("Alice:nope");
+    const auto denied = send(target, http::verb::get, "/_auth", "",
+                             {{"Host", "basic.example"},
+                              {"X-Original-URI", "/"},
+                              {"Authorization", "Basic " + bad}});
+    check(denied.result() == http::status::unauthorized, "invalid basic credentials are refused");
+    check(header(denied, http::field::www_authenticate).rfind("Basic realm=", 0) == 0,
+          "basic failure sends a challenge");
+
+    const auto missing = send(target, http::verb::get, "/_auth", "",
+                              {{"Host", "basic.example"}, {"X-Original-URI", "/"}});
+    check(missing.result() == http::status::unauthorized, "missing basic credentials are refused");
+
+    server.stop();
+    worker.join();
+}
+
+}  // namespace
+
+int main() {
+    test_login_flow();
+    test_csrf_and_open_redirect();
+    test_basic_mode();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    std::puts("server tests passed");
+    return 0;
+}

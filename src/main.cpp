@@ -2,9 +2,21 @@
 #include "cli.hpp"
 #include "config.hpp"
 
+#include "auth.hpp"
+#include "server.hpp"
+#include "store_system.hpp"
+#include "time_util.hpp"
+
+#include <pthread.h>
+
+#include <csignal>
+#include <chrono>
+#include <stop_token>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -76,8 +88,70 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::fprintf(stderr, "run: server not implemented yet (config: %s)\n",
-                 options.config.c_str());
+    if (options.command == "run") {
+        try {
+            const auto config = sha::config::load_config(options.config);
+
+            std::error_code error;
+            std::filesystem::create_directories(config.server.data_dir, error);
+
+            auto system = sha::store::open_sqlite_system_store(
+                (std::filesystem::path(config.server.data_dir) / "system.db").string());
+            sha::auth::Service service(config, system);
+            sha::server::Server server(service);
+
+            // Block the termination signals in every thread and wait for them
+            // synchronously, so shutdown never runs in a signal handler.
+            sigset_t signals;
+            sigemptyset(&signals);
+            sigaddset(&signals, SIGINT);
+            sigaddset(&signals, SIGTERM);
+            pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+
+            std::thread worker([&] { server.run(); });
+
+            // Housekeeping: delete expired session rows and stale rate-limit
+            // windows. Stops when the process shuts down.
+            std::jthread janitor([&service](std::stop_token token) {
+                using namespace std::chrono_literals;
+                auto next = std::chrono::steady_clock::now() + 5min;
+                while (!token.stop_requested()) {
+                    std::this_thread::sleep_for(5s);
+                    const auto now_point = std::chrono::steady_clock::now();
+                    if (now_point >= next) {
+                        const auto now = sha::now_ms();
+                        service.sessions().purge(now);
+                        service.login_limiter().purge(now);
+                        next = now_point + 5min;
+                    }
+                }
+            });
+
+            std::fprintf(stderr, "smart-http-auth %s listening on %s (%zu site(s))\n", SHA_VERSION,
+                         config.server.listen.c_str(), config.sites.size());
+
+            int received = 0;
+            sigwait(&signals, &received);
+
+            server.stop();
+            worker.join();
+            janitor.request_stop();
+
+            std::fprintf(stderr, "smart-http-auth stopped (signal %d)\n", received);
+            return 0;
+        } catch (const sha::config::ConfigError& error) {
+            std::fprintf(stderr, "configuration is invalid (%s):\n", options.config.c_str());
+            for (const auto& message : error.messages()) {
+                std::fprintf(stderr, "  - %s\n", message.c_str());
+            }
+            return 1;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "error: %s\n", error.what());
+            return 1;
+        }
+    }
+
+    std::fprintf(stderr, "error: unknown command\n");
     return 2;
 }
 
