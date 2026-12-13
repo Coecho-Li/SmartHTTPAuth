@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "store_system.hpp"
 #include "store_users.hpp"
 
 #include <unistd.h>
@@ -339,15 +340,21 @@ void test_postgres_store(const std::string& base_dsn) {
                            std::chrono::system_clock::now().time_since_epoch())
                            .count());
     const std::string dsn = postgres_with_schema(base_dsn, schema);
+    // The system store has its own `meta` table, so it needs its own schema
+    // even when both stores live on the same server.
+    const std::string system_schema = schema + "_sys";
+    const std::string system_dsn = postgres_with_schema(base_dsn, system_schema);
 
-    // Drop only the schema this run created; never `public` or anything else.
+    // Drop only the schemas this run created; never `public` or anything else.
     const auto cleanup = [&] {
-        try {
-            auto database = sha::db::open_postgres(
-                base_dsn + (base_dsn.find('?') == std::string::npos ? "?" : "&") +
-                "schema=" + schema);
-            database->exec("DROP SCHEMA \"" + schema + "\" CASCADE");
-        } catch (const std::exception&) {
+        for (const std::string& name : {schema, system_schema}) {
+            try {
+                auto database = sha::db::open_postgres(
+                    base_dsn + (base_dsn.find('?') == std::string::npos ? "?" : "&") +
+                    "schema=" + name);
+                database->exec("DROP SCHEMA \"" + name + "\" CASCADE");
+            } catch (const std::exception&) {
+            }
         }
     };
 
@@ -421,6 +428,79 @@ void test_postgres_store(const std::string& base_dsn) {
                 sha::store::migrate_user_schema(*database);
             },
             "newer than this binary", "postgres newer schema rejected");
+
+        // The system store shares the dialect and must round-trip sessions,
+        // audit entries and rate buckets as well.
+        auto system = sha::store::open_postgres_system_store(system_dsn);
+        check(system->count_sessions() == 0, "postgres system store starts empty");
+
+        sha::store::SessionRecord first;
+        first.id = "s1";
+        first.user_id = "u1";
+        first.ns = "corp";
+        first.site = "portal";
+        first.mode = "mixed";
+        first.score = 5;
+        first.factors = "password";
+        first.auth_time = 1000;
+        first.created_at = 1000;
+        first.last_seen = 1000;
+        first.absolute_exp = 90000;
+        first.ip = "127.0.0.1";
+        first.user_agent = "test";
+        system->insert_session(first);
+
+        sha::store::SessionRecord second = first;
+        second.id = "s2";
+        second.auth_time = 2000;
+        second.created_at = 2000;
+        second.last_seen = 2000;
+        system->insert_session(second);
+
+        const auto found = system->find_session("s1");
+        check(found.has_value() && found->ns == "corp" && found->site == "portal",
+              "postgres session roundtrip");
+        check(found.has_value() && found->score == 5 && found->factors == "password",
+              "postgres session score and factors");
+        check(system->touch_session("s1", 5000), "postgres touch_session");
+        check(system->update_session_factors("s1", 8, "password,totp"),
+              "postgres update_session_factors");
+        const auto stepped = system->find_session("s1");
+        check(stepped.has_value() && stepped->score == 8 &&
+                  stepped->factors == "password,totp",
+              "postgres factors roundtrip");
+        check(system->count_sessions() == 2, "postgres two sessions");
+
+        sha::store::AuditEntry entry;
+        entry.id = "a1";
+        entry.ts = 1234;
+        entry.site = "portal";
+        entry.ns = "corp";
+        entry.user_id = "u1";
+        entry.username = "alice";
+        entry.event = "login";
+        entry.outcome = "success";
+        entry.ip = "127.0.0.1";
+        entry.detail = "password";
+        system->append_audit(entry);
+        const auto audit = system->recent_audit(10);
+        check(audit.size() == 1 && audit[0].username == "alice" &&
+                  audit[0].detail == "password",
+              "postgres audit roundtrip");
+
+        system->set_rate("bucket:1", sha::store::RateBucket{1000, 2});
+        const auto bucket = system->get_rate("bucket:1");
+        check(bucket.has_value() && bucket->window_start == 1000 && bucket->count == 2,
+              "postgres rate bucket roundtrip");
+        system->delete_rate("bucket:1");
+        check(!system->get_rate("bucket:1").has_value(), "postgres rate bucket deleted");
+
+        check(system->revoke_user_sessions("u1", "") == 2,
+              "postgres revoke_user_sessions");
+        check(!system->find_session("s1").has_value(), "postgres session revoked");
+        check(system->delete_expired_sessions(100000) == 2,
+              "postgres expired sessions deleted");
+        check(system->count_sessions() == 0, "postgres system store is empty again");
     } catch (const std::exception& error) {
         check(false, "postgres integration test threw", error.what());
     }

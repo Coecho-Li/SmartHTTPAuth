@@ -105,5 +105,6 @@ class SystemStore {
 // Opens (and migrates) the system database at `path` (SQLite) or `dsn`.
 std::unique_ptr<SystemStore> open_sqlite_system_store(const std::string& path);
 std::unique_ptr<SystemStore> open_mysql_system_store(const std::string& dsn);
+std::unique_ptr<SystemStore> open_postgres_system_store(const std::string& dsn);
 
 }  // namespace sha::store

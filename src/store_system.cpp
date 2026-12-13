@@ -421,4 +421,10 @@ std::unique_ptr<SystemStore> open_mysql_system_store(const std::string& dsn) {
     return std::make_unique<SystemStore>(std::move(database));
 }
 
+std::unique_ptr<SystemStore> open_postgres_system_store(const std::string& dsn) {
+    auto database = db::open_postgres(dsn);
+    migrate_system_schema(*database);
+    return std::make_unique<SystemStore>(std::move(database));
+}
+
 }  // namespace sha::store
