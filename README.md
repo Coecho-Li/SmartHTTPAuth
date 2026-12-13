@@ -24,8 +24,10 @@ a password re-check, replay protection, recovery codes) and a self-service
 account page (`/auth/manage`: password change with optional logout of other
 devices, TOTP unbinding), and ticket mode (HMAC-SHA256 ticket cookies with
 sliding renewal, exported `policy/<site>.json` snapshots and the nginx njs
-helper in `contrib/njs/smart-http-auth.js`). Not yet implemented: WebAuthn,
-email OTP, OAuth + CEL, admin console, PostgreSQL.
+helper in `contrib/njs/smart-http-auth.js`). Hot reload swaps the live service
+without rebinding sockets, and the loopback admin console (`admin_listen`)
+covers sessions, users, audit and a validated raw-config editor. Not yet
+implemented: WebAuthn, email OTP, OAuth + CEL, PostgreSQL.
 
 ## Documentation
 
