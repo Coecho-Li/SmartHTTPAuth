@@ -211,16 +211,19 @@ methods = ["password", "totp", "webauthn", "email_otp", "recovery", "oauth:corp"
 
 1. 取 `X-Original-URI` / 请求 URI；
 2. 丢弃 `?query` 与 `#fragment`（query 仅供站点选择等使用）；
-3. 百分号解码（UTF-8，非法编码拒绝）；
+3. 百分号解码，结果必须是合法 UTF-8，否则拒绝（拒绝 `%00`、过长编码、代理对、越界码点）；
 4. 合并连续 `/`；
 5. 解析 `.` 与 `..`，越界拒绝；
-6. 保证以 `/` 开头。
+6. 保证以 `/` 开头；
+7. 保留有意义的结尾 `/`（`/a/` 与 `/a` 是两条不同规则），根路径统一为 `/`。
+
+策略文件里的 `path` 使用同一套规范化规则，因此 `/admin` 与 `//admin` 视为重复并拒绝启动。
 
 ### 6.2 匹配与继承
 
-- 最长前缀匹配；`/admin` 匹配 `/admin` 与 `/admin/x`，`/admin/` 匹配子路径但不匹配 `/admin`。
+- 最长前缀匹配；`/admin` 匹配 `/admin`、`/admin/` 与 `/admin/x`，`/admin/` 只匹配自身与更深子路径，不匹配 `/admin`。
 - 阈值与 ACL 都是**字段级继承**：规则未写该字段时，向父路径找；父路径没有则用 `[policy] default`。
-- ACL：`allow_groups` / `allow_users`；不在名单内直接 403，与积分无关。
+- ACL：`allow_groups` / `allow_users`；不在名单内直接 403，与积分无关。用户名比较不区分大小写，组名区分大小写。
 - 空列表表示“显式不限制”，与“未配置”区分。
 
 ### 6.3 允许放宽
