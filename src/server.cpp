@@ -376,6 +376,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 return make_response(http::status::not_found, version, "unknown site",
                                      "text/plain; charset=utf-8");
             }
+            if (site->mode == config::SiteMode::ExternalOAuth) {
+                return make_response(http::status::not_implemented, version,
+                                     "external oauth is not implemented yet",
+                                     "text/plain; charset=utf-8");
+            }
             if (request.method() == http::verb::get) {
                 return show_login(*site, info.query, context, version, request);
             }

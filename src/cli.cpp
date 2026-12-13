@@ -9,7 +9,7 @@ namespace sha {
 namespace {
 
 bool is_command(const std::string& value) {
-    return value == "run" || value == "check-config";
+    return value == "run" || value == "check-config" || value == "hash-password";
 }
 
 }  // namespace
@@ -62,6 +62,7 @@ std::string usage() {
         "Commands:\n"
         "  run              Start the service (default)\n"
         "  check-config     Validate configuration and exit\n"
+        "  hash-password    Hash a password read from stdin (for config/CSV)\n"
         "\n"
         "Options:\n"
         "  --config <path>  Configuration file\n"

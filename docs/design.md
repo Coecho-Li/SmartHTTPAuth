@@ -360,6 +360,7 @@ payload: { ns, uid, uname, groups, score, fexp, iat, exp, abs, mode, provider }
 ```
 smart-http-auth --config <file>          # 启动
 smart-http-auth check-config             # 仅校验
+smart-http-auth hash-password            # 从 stdin 读取密码并输出 Argon2id 哈希
 smart-http-auth init-db --namespace corp
 smart-http-auth user add|passwd|disable|enable|list|import
 smart-http-auth user reset-totp

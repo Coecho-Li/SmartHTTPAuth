@@ -62,6 +62,11 @@ int main() {
         check(options.config == "/tmp/d.toml", "--config= value");
     }
 
+    {
+        const auto options = parse_args({"hash-password"});
+        check(options.command == "hash-password", "hash-password command");
+    }
+
     check_throws([] { parse_args({"--nope"}); }, "unknown option throws");
     check_throws([] { parse_args({"--config"}); }, "missing config value throws");
     check_throws([] { parse_args({"nonsense"}); }, "unknown command throws");

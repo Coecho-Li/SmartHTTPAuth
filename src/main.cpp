@@ -3,6 +3,7 @@
 #include "config.hpp"
 
 #include "auth.hpp"
+#include "crypto.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
 #include "time_util.hpp"
@@ -14,6 +15,7 @@
 #include <stop_token>
 #include <cstdio>
 #include <exception>
+#include <iostream>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -85,6 +87,24 @@ int main(int argc, char** argv) {
             for (const auto& message : error.messages()) {
                 std::fprintf(stderr, "  - %s\n", message.c_str());
             }
+            return 1;
+        }
+    }
+
+    if (options.command == "hash-password") {
+        std::string password;
+        if (!std::getline(std::cin, password) || password.empty()) {
+            std::fprintf(stderr, "error: read the password from stdin\n");
+            return 2;
+        }
+        if (!password.empty() && password.back() == '\r') {
+            password.pop_back();
+        }
+        try {
+            std::printf("%s\n", sha::crypto::hash_password(password).c_str());
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "error: %s\n", error.what());
             return 1;
         }
     }
