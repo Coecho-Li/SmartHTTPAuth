@@ -36,12 +36,14 @@ endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 add_library(sha_core STATIC
+    src/auth.cpp
     src/cli.cpp
     src/config.cpp
     src/crypto.cpp
     src/db_mysql.cpp
     src/db_sqlite.cpp
     src/policy.cpp
+    src/rate_limit.cpp
     src/session.cpp
     src/store_system.cpp
     src/store_users.cpp
@@ -110,4 +112,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_session_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME session COMMAND sha_session_test)
+
+    add_executable(sha_auth_test tests/auth_test.cpp)
+    target_link_libraries(sha_auth_test PRIVATE sha_core)
+    target_compile_options(sha_auth_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME auth COMMAND sha_auth_test)
 endif()

@@ -257,7 +257,8 @@ Evaluation evaluate(const Policy& policy,
                     std::string_view raw_path,
                     int score,
                     const std::vector<std::string>& groups,
-                    std::string_view username) {
+                    std::string_view username,
+                    bool enforce_threshold) {
     const std::string path = normalize_path(raw_path);
 
     const Rule* threshold_rule = nullptr;
@@ -324,7 +325,7 @@ Evaluation evaluate(const Policy& policy,
         }
     }
 
-    if (score < required) {
+    if (enforce_threshold && score < required) {
         return {Outcome::ScoreTooLow, required};
     }
 

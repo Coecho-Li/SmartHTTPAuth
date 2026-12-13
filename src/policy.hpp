@@ -39,11 +39,14 @@ struct Evaluation {
 // collapses slashes, resolves dot segments. Throws on invalid input.
 std::string normalize_path(std::string_view raw);
 
-// Evaluates score and ACL for a request path. Throws if the path is invalid.
+// Evaluates score and ACL for a request path. `enforce_threshold` is false
+// for basic sites, where points are not part of the model but ACLs still
+// apply. Throws if the path is invalid.
 Evaluation evaluate(const Policy& policy,
                     std::string_view raw_path,
                     int score,
                     const std::vector<std::string>& groups,
-                    std::string_view username);
+                    std::string_view username,
+                    bool enforce_threshold = true);
 
 }  // namespace sha::policy

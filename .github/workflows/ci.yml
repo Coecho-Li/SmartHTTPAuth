@@ -72,5 +72,7 @@ jobs:
             build/sha_config_test
             build/sha_crypto_test
             build/sha_users_test
-            build/sha_store_test\n            build/sha_session_test
+            build/sha_store_test
+            build/sha_session_test
+            build/sha_auth_test
           if-no-files-found: error

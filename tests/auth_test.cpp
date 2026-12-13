@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "auth.hpp"
+
+#include <unistd.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "crypto.hpp"
+#include "store_users.hpp"
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const char* message, const std::string& detail = {}) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s", message);
+        if (!detail.empty()) {
+            std::fprintf(stderr, " (%s)", detail.c_str());
+        }
+        std::fputc('\n', stderr);
+        ++failures;
+    }
+}
+
+struct Fixture {
+    fs::path root;
+    std::shared_ptr<sha::store::SystemStore> system;
+    sha::config::Config config;
+
+    Fixture() {
+        static int counter = 0;
+        root = fs::temp_directory_path() /
+               ("sha-auth-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+        fs::create_directories(root);
+
+        const std::string user_db = (root / "users.db").string();
+        const std::string system_db = (root / "system.db").string();
+        const std::string alice_hash = sha::crypto::hash_password("alice-secret");
+        const std::string bob_hash = sha::crypto::hash_password("bob-secret");
+
+        {
+            const auto store = sha::store::open_sqlite_user_store(user_db, "corp");
+            auto insert = store->database().prepare(
+                "INSERT INTO users (id, username, username_lower, password_hash, email, "
+                "email_verified, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, 0, "
+                "?, 1, 1)");
+            insert->bind(1, "u-alice").bind(2, "Alice").bind(3, "alice").bind(4, alice_hash);
+            insert->bind(5, static_cast<std::int64_t>(0));
+            insert->step();
+            insert->reset();
+            insert->bind(1, "u-bob").bind(2, "bob").bind(3, "bob").bind(4, bob_hash);
+            insert->bind(5, static_cast<std::int64_t>(1));
+            insert->step();
+            insert->reset();
+
+            auto group =
+                store->database().prepare("INSERT INTO user_groups (user_id, group_name) VALUES (?, ?)");
+            group->bind(1, "u-alice").bind(2, "staff");
+            group->step();
+            group->reset();
+            group->bind(1, "u-alice").bind(2, "ops");
+            group->step();
+        }
+
+        system = sha::store::open_sqlite_system_store(system_db);
+
+        sha::config::Namespace ns;
+        ns.name = "corp";
+        ns.type = sha::config::NamespaceType::Mixed;
+        ns.store = sha::config::Store::Sqlite;
+        ns.dsn = user_db;
+        config.namespaces.emplace("corp", ns);
+
+        sha::policy::Rule admin;
+        admin.path = "/admin";
+        admin.threshold = 2;
+        sha::policy::Rule ops;
+        ops.path = "/ops";
+        ops.allow_groups = std::vector<std::string>{"ops"};
+        sha::policy::Rule staff_only;
+        staff_only.path = "/staff";
+        staff_only.allow_groups = std::vector<std::string>{"staff"};
+
+        sha::config::Site site;
+        site.id = "blog";
+        site.hosts = {"blog.example"};
+        site.mode = sha::config::SiteMode::Mixed;
+        site.ns = "corp";
+        site.sso_group = "corp-sso";
+        site.policy = sha::policy::build(0, {admin, ops, staff_only});
+        site.identity_headers = {
+            {"X-Auth-User", "{user}"},
+            {"X-Auth-Groups", "{groups}"},
+            {"X-Auth-Score", "{score}"},
+            {"X-Auth-Ns", "{namespace}/{mode}"},
+        };
+        config.sites.push_back(site);
+
+        config.points = {{"password", 2}};
+        config.security.rate_limit_attempts = 3;
+        config.security.rate_limit_window = 15min;
+    }
+
+    ~Fixture() {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+
+    sha::config::Config make_config() const { return config; }
+
+    const sha::config::Site& site() const { return config.sites.front(); }
+};
+
+sha::auth::RequestContext context(const std::string& ip) {
+    sha::auth::RequestContext value;
+    value.ip = ip;
+    value.user_agent = "test-agent";
+    return value;
+}
+
+void test_login_and_authorize() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+    const auto ctx = context("10.0.0.1");
+
+    const auto login = service.login_password(fixture.site(), "ALICE", "alice-secret", ctx, now);
+    check(login.status == sha::auth::LoginStatus::Ok, "valid login succeeds");
+    check(!login.session_id.empty(), "login returns a session id");
+    check(login.username == "Alice", "login returns the display name");
+
+    const auto authorized =
+        service.authorize(fixture.site(), login.session_id, "/index.html", ctx, now + 1000);
+    check(authorized.status == sha::auth::AuthzStatus::Allow, "session allows a normal path");
+    check(authorized.required_threshold == 0, "default threshold is zero");
+    check(authorized.session.score == 2, "password points are scored in mixed mode");
+
+    const auto admin = service.authorize(fixture.site(), login.session_id, "/admin", ctx,
+                                         now + 1000);
+    check(admin.status == sha::auth::AuthzStatus::Allow, "score reaches the admin threshold");
+
+    const auto staff =
+        service.authorize(fixture.site(), login.session_id, "/staff/x", ctx, now + 1000);
+    check(staff.status == sha::auth::AuthzStatus::Allow, "group acl allows the staff group");
+
+    const auto ops = service.authorize(fixture.site(), login.session_id, "/ops", ctx,
+                                       now + 1000);
+    check(ops.status == sha::auth::AuthzStatus::Allow, "user is in both groups");
+
+    const auto headers = service.identity_headers(fixture.site(), authorized.user, 2);
+    check(headers.size() == 4, "four identity headers configured");
+    check(headers[0].first == "X-Auth-User" && headers[0].second == "Alice", "user header");
+    check(headers[1].second == "ops,staff" || headers[1].second == "staff,ops", "groups header");
+    check(headers[2].second == "2", "score header");
+    check(headers[3].second == "corp/mixed", "namespace and mode header");
+}
+
+void test_bad_credentials_and_disabled() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto wrong = service.login_password(fixture.site(), "alice", "nope",
+                                              context("10.0.0.2"), now);
+    check(wrong.status == sha::auth::LoginStatus::InvalidCredentials, "wrong password rejected");
+
+    const auto unknown = service.login_password(fixture.site(), "nobody", "x",
+                                                context("10.0.0.3"), now);
+    check(unknown.status == sha::auth::LoginStatus::InvalidCredentials,
+          "unknown user rejected without disclosure");
+
+    const auto disabled = service.login_password(fixture.site(), "bob", "bob-secret",
+                                                 context("10.0.0.4"), now);
+    check(disabled.status == sha::auth::LoginStatus::Disabled, "disabled user is refused");
+
+    const auto missing = service.authorize(fixture.site(), "no-such-session", "/", context("10.0.0.5"),
+                                           now);
+    check(missing.status == sha::auth::AuthzStatus::LoginRequired, "missing session needs login");
+
+    const std::string id = service.login_password(fixture.site(), "alice", "alice-secret",
+                                                  context("10.0.0.6"), now)
+                               .session_id;
+    check(service.logout(id), "logout revokes the session");
+    const auto after = service.authorize(fixture.site(), id, "/", context("10.0.0.7"), now + 1000);
+    check(after.status == sha::auth::AuthzStatus::LoginRequired, "logged out session needs login");
+}
+
+void test_acls() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    sha::config::Site site = config.sites.front();
+    sha::policy::Rule ops_only;
+    ops_only.path = "/ops";
+    ops_only.allow_groups = std::vector<std::string>{"admins"};
+    site.policy = sha::policy::build(0, {ops_only});
+    config.sites.front() = site;
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+    const auto ctx = context("10.0.0.8");
+    const std::string id =
+        service.login_password(service.config().sites.front(), "alice", "alice-secret", ctx, now)
+            .session_id;
+
+    const auto denied =
+        service.authorize(service.config().sites.front(), id, "/ops/x", ctx, now + 1000);
+    check(denied.status == sha::auth::AuthzStatus::Forbidden, "missing group is forbidden");
+
+    const auto bad_path =
+        service.authorize(service.config().sites.front(), id, "/x%00y", ctx, now + 1000);
+    check(bad_path.status == sha::auth::AuthzStatus::BadRequest, "invalid path is rejected");
+}
+
+void test_rate_limit() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+    const auto ctx = context("10.0.0.9");
+
+    for (int i = 0; i < 3; ++i) {
+        const auto attempt =
+            service.login_password(fixture.site(), "alice", "wrong", ctx, now + i);
+        check(attempt.status == sha::auth::LoginStatus::InvalidCredentials,
+              "failed attempt is rejected");
+    }
+    const auto blocked = service.login_password(fixture.site(), "alice", "alice-secret",
+                                                ctx, now + 10);
+    check(blocked.status == sha::auth::LoginStatus::RateLimited, "fourth attempt is rate limited");
+
+    const auto other = service.login_password(fixture.site(), "alice", "alice-secret",
+                                              context("10.0.0.10"), now + 10);
+    check(other.status == sha::auth::LoginStatus::Ok, "other IP is unaffected");
+
+    const auto later = service.login_password(fixture.site(), "alice", "alice-secret", ctx,
+                                              now + 16 * 60'000);
+    check(later.status == sha::auth::LoginStatus::Ok, "window expiry unlocks the IP");
+}
+
+void test_host_and_cookie() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+
+    check(sha::auth::normalize_host("Blog.Example:8443") == "blog.example", "host is lowercased");
+    const auto* site = service.site_for_host("BLOG.EXAMPLE:443");
+    check(site != nullptr && site->id == "blog", "site lookup ignores case and port");
+    check(service.site_for_host("other.example") == nullptr, "unknown host has no site");
+
+    check(service.cookie_name(fixture.site()) == "sha_corp_sso", "cookie name is sanitized");
+
+    sha::config::Site no_group = fixture.site();
+    no_group.sso_group.reset();
+    check(service.cookie_name(no_group) == "sha_corp", "cookie name falls back to the namespace");
+}
+
+}  // namespace
+
+int main() {
+    test_login_and_authorize();
+    test_bad_credentials_and_disabled();
+    test_acls();
+    test_rate_limit();
+    test_host_and_cookie();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    std::puts("auth tests passed");
+    return 0;
+}
