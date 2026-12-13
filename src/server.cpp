@@ -411,13 +411,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             return nullptr;
         }
 
-        const std::string host = std::string(request[http::field::host]);
-        if (!host.empty()) {
-            if (const config::Site* site = service_.site_for_host(host)) {
-                return site;
-            }
-        }
-        // A dedicated socket unambiguously identifies one site.
+        // A dedicated socket unambiguously identifies one site, regardless of
+        // the Host header nginx forwards for a unix socket.
         if (!default_site_.empty()) {
             for (const config::Site& site : service_.config().sites) {
                 if (site.id == default_site_) {
@@ -425,6 +420,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 }
             }
             return nullptr;
+        }
+
+        const std::string host = std::string(request[http::field::host]);
+        if (!host.empty()) {
+            if (const config::Site* site = service_.site_for_host(host)) {
+                return site;
+            }
         }
         if (service_.config().sites.size() == 1) {
             return &service_.config().sites.front();

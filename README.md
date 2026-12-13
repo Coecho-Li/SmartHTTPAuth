@@ -10,10 +10,15 @@ proxies application traffic.
 - Cookie-group SSO; optional zero-subrequest ticket mode verified by nginx njs
 - GPL-3.0-or-later
 
-**Status: early implementation.** Working today: CLI surface, path policy engine
-(normalization, prefix matching, inheritance, `::allow_relax`, ACL), TOML config
-loading with startup validation, example configs. Not yet implemented: storage,
-login flows, MFA, sessions, OAuth, ticket issuance, admin console.
+**Status: early implementation.** Working today: CLI surface (`check-config`,
+`run`), path policy engine (normalization, prefix matching, inheritance,
+`::allow_relax`, ACL), TOML config loading with startup validation, example
+configs, Argon2id password hashing, SQLite/MySQL user stores with CSV/TXT/inline
+sources, server-side sessions with sliding expiry and remember-me, and the HTTP
+listener (`/_auth` validation, `/auth/login`, `/auth/logout`, `/auth/health`,
+Basic credentials for `basic` sites, identity headers). Not yet implemented:
+step-up MFA (TOTP, WebAuthn, email OTP, recovery codes), OAuth + CEL, ticket
+issuance for nginx njs, admin console, PostgreSQL.
 
 ## Documentation
 
