@@ -248,7 +248,8 @@ http::response<http::string_body> redirect(unsigned version, const std::string& 
 
 http::response<http::string_body> error_page(unsigned version, http::status status,
                                              std::string_view message) {
-    return page(version, "错误", "", message, "<p>请求失败。</p>");
+    return make_response(status, version, layout("错误", "", message, "<p>请求失败。</p>"),
+                         "text/html; charset=utf-8");
 }
 
 bool host_allowed(std::string_view host) {
