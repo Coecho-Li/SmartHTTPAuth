@@ -310,6 +310,23 @@ AuthzResult Service::authorize(const config::Site& site,
         }
         user.groups = oauth::claim_string_list(claims, provider.claim_groups);
 
+        // External sites ignore score thresholds but keep the optional ACL:
+        // groups/users have to match when a path declares them.
+        policy::Evaluation evaluation;
+        try {
+            evaluation = policy::evaluate(site.policy, raw_path, 0, user.groups, user.username,
+                                          false);
+        } catch (const std::exception& error) {
+            result.status = AuthzStatus::BadRequest;
+            result.detail = error.what();
+            return result;
+        }
+        if (evaluation.outcome == policy::Outcome::AclDenied) {
+            result.status = AuthzStatus::Forbidden;
+            result.detail = "acl denied";
+            return result;
+        }
+
         result.user = std::move(user);
         result.session = record;
         result.status = AuthzStatus::Allow;

@@ -209,7 +209,11 @@ std::string policy_json(const config::Config& config,
             std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
                                config.ticket.freshness)
                                .count());
-    json += ",\"default\":" + std::to_string(site.policy.default_threshold);
+    // external_oauth has no score model, so its exported snapshot must not
+    // enforce thresholds; ACL rules are still exported below.
+    const bool external = site.mode == config::SiteMode::ExternalOAuth;
+    json += ",\"default\":" +
+            std::to_string(external ? 0 : site.policy.default_threshold);
     json += ",\"hosts\":" + json_string_array(site.hosts);
     json += ",\"paths\":[";
     bool first_rule = true;
@@ -220,7 +224,12 @@ std::string policy_json(const config::Config& config,
         first_rule = false;
         json += "{\"path\":" + json_string(rule.path);
         json += ",\"threshold\":";
-        json += rule.threshold.has_value() ? std::to_string(*rule.threshold) : std::string("null");
+        if (external) {
+            json += "0";
+        } else {
+            json +=
+                rule.threshold.has_value() ? std::to_string(*rule.threshold) : std::string("null");
+        }
         json += ",\"allow_groups\":";
         json += rule.allow_groups.has_value() ? json_string_array(*rule.allow_groups)
                                               : std::string("null");

@@ -181,4 +181,5 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_oauth_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME oauth COMMAND sha_oauth_test)
+    set_tests_properties(oauth PROPERTIES TIMEOUT 60)
 endif()

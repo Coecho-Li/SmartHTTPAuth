@@ -199,7 +199,14 @@ struct FakeProvider {
 
     ~FakeProvider() {
         running = false;
+        // A synchronous accept() is not reliably interrupted by close() on
+        // every platform. Wake the worker with one last connection, then let
+        // it observe the EOF and exit its loop.
         beast::error_code ignored;
+        {
+            tcp::socket wake(ioc);
+            wake.connect(tcp::endpoint(net::ip::make_address("127.0.0.1"), port), ignored);
+        }
         acceptor.close(ignored);
         ioc.stop();
         if (worker.joinable()) {
@@ -288,6 +295,7 @@ struct Fixture {
         system = std::shared_ptr<sha::store::SystemStore>(
             sha::store::open_sqlite_system_store((root / "system.db").string()));
 
+        config.server.listen = "tcp:127.0.0.1:0";
         config.server.data_dir = root.string();
         config.server.public_url = "http://127.0.0.1:9999";
 
