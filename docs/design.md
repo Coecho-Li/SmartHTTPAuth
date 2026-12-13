@@ -179,11 +179,53 @@ threshold = 0
 ### 5.3 external_oauth
 
 1. 实例只允许一个外部 provider。
-2. 登录 → 跳转 provider → 回调换取 token，取出 `sub`、`email`、`email_verified`、`groups` 等 claim。
-3. 按站点 CEL 表达式匹配：
+2. 登录 → `/auth/oauth/start` → 跳转 provider → `/auth/oauth/callback` 换取 token，取出
+   `sub`、`email`、`email_verified`、`groups` 等 claim。
+3. 按站点 `match` 表达式匹配：
    - 通过 → 建会话并跳回；
-   - 不通过 → 403。
-4. 本地无用户表；会话中保存外部身份。路径积分阈值不适用，ACL 如配置则按 claim 中的组判断。
+   - 不通过 → 403，写审计。
+4. 本地无用户表；会话中保存外部身份（原始 claim JSON）。路径积分阈值不适用，ACL 如配置则按
+   claim 中的组判断。
+
+```toml
+[server]
+public_url = "https://auth.example.com"   # 必填，redirect_uri 的前缀
+
+[oauth.providers.corp]
+issuer = "https://idp.example.com"                # 仅说明用途，不做 OIDC discovery
+authorize_url = "https://idp.example.com/oauth/authorize"
+token_url = "https://idp.example.com/oauth/token"
+userinfo_url = "https://idp.example.com/oauth/userinfo"
+client_id = "smart-http-auth"
+client_secret_env = "SHA_OAUTH_CORP_SECRET"       # 公共客户端可省略
+scopes = ["basic", "profile", "email"]
+claim_username = "username"                       # 默认 username
+claim_groups = "groups"                           # 默认 groups
+
+[namespaces.sso]
+type = "external"
+provider = "corp"
+```
+
+站点：
+
+```toml
+mode = "external_oauth"
+namespace = "sso"
+match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
+```
+
+- Redirect URI 固定为 `<public_url>/auth/oauth/callback`，provider 端必须逐字节注册。
+- 强制 PKCE S256；公共客户端不保存 secret，机密客户端的 secret 只从环境变量读取。
+- 待处理登录状态（site、state、verifier、返回路径、过期时间）放在 AES-256-GCM 密封的
+  `sha_oauth` Cookie 中，密钥为 `data_dir/oauth.key`（0600），10 分钟有效；回调同时校验
+  `state`，防止 CSRF 和开放重定向。
+- `match` 是 CEL 子集：`&&`、`||`、`!`、括号、`==`/`!=`、`in`，以及
+  `groups.contains("x")`、`email.startsWith("x")`、`email.endsWith("x")`。未出现的 claim
+  视为 null（比较为假）。配置加载时校验语法。
+- 服务只保存 claim，不保存 access/refresh token；provider 端的会话不会因本地登出而结束。
+- 外部会话同样写入服务端会话表：登出、禁用（管理端删除会话）立即生效；ticket 模式仍受票据
+  到期限制。
 
 ### 5.4 登出与恢复
 
