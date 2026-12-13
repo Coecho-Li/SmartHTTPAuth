@@ -321,6 +321,87 @@ void test_step_up() {
           "step-up requires a session");
 }
 
+void test_password_change_and_unbind() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.points = {{"password", 2}, {"totp", 5}, {"recovery", 3}};
+    config.sites.front().methods = {"password", "totp", "recovery"};
+    config.server.data_dir = fixture.root.string();
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const sha::config::Site& site = service.config().sites.front();
+    const std::int64_t now = 1'700'000'000'000;
+    const auto first = service.login_password(site, "alice", "alice-secret",
+                                              context("10.0.0.20"), now);
+    const auto second = service.login_password(site, "alice", "alice-secret",
+                                               context("10.0.0.21"), now);
+    check(first.status == sha::auth::LoginStatus::Ok, "first session");
+    check(second.status == sha::auth::LoginStatus::Ok, "second session");
+
+    const auto wrong_old = service.change_password(site, first.session_id, "nope", "new-secret",
+                                                   false, context("10.0.0.20"), now + 1);
+    check(wrong_old.status == sha::auth::PasswordChangeResult::Status::InvalidOldPassword,
+          "wrong old password is refused");
+
+    const auto too_short = service.change_password(site, first.session_id, "alice-secret", "short",
+                                                   false, context("10.0.0.20"), now + 2);
+    check(too_short.status == sha::auth::PasswordChangeResult::Status::TooShort,
+          "short new password is refused");
+
+    const auto changed = service.change_password(site, first.session_id, "alice-secret",
+                                                 "new-secret", false, context("10.0.0.20"),
+                                                 now + 3);
+    check(changed.status == sha::auth::PasswordChangeResult::Status::Ok, "password change works");
+    check(changed.revoked_sessions == 0, "other sessions are kept by default");
+
+    const auto old_password = service.login_password(site, "alice", "alice-secret",
+                                                     context("10.0.0.22"), now + 4);
+    check(old_password.status == sha::auth::LoginStatus::InvalidCredentials,
+          "old password no longer works");
+    const auto new_password = service.login_password(site, "alice", "new-secret",
+                                                     context("10.0.0.23"), now + 5);
+    check(new_password.status == sha::auth::LoginStatus::Ok, "new password works");
+    check(service.authorize(site, second.session_id, "/", context("10.0.0.21"), now + 6).status ==
+              sha::auth::AuthzStatus::Allow,
+          "second session survives a password change without logout_others");
+
+    // Bind TOTP, then unbind it after verifying the password again.
+    const auto begin =
+        service.begin_totp_enrollment(site, first.session_id, "new-secret", context("10.0.0.20"),
+                                      now + 7);
+    check(begin.status == sha::auth::EnrollResult::Status::Ok, "totp enrollment starts");
+    const std::string secret = sha::otp::base32_decode(begin.enrollment.secret_base32);
+    const std::int64_t step = sha::otp::step_at(now + 7);
+    const auto confirm = service.confirm_totp_enrollment(
+        site, first.session_id, sha::otp::code_at(secret, step, 6), context("10.0.0.20"),
+        now + 7);
+    check(confirm.status == sha::auth::StepUpResult::Status::Ok, "totp enrollment confirms");
+    check(confirm.score == 7, "totp adds points");
+
+    const auto wrong_unbind = service.unbind_totp(site, first.session_id, "nope",
+                                                  context("10.0.0.20"), now + 8);
+    check(wrong_unbind.status == sha::auth::StepUpResult::Status::Invalid,
+          "unbind verifies the password");
+    const auto unbind = service.unbind_totp(site, first.session_id, "new-secret",
+                                            context("10.0.0.20"), now + 9);
+    check(unbind.status == sha::auth::StepUpResult::Status::Ok, "totp unbinds");
+    check(unbind.score == 2, "unbinding removes the totp points", std::to_string(unbind.score));
+
+    // Logging out other devices revokes the sibling session.
+    const auto revoked = service.change_password(site, first.session_id, "new-secret",
+                                                 "third-secret", true, context("10.0.0.20"),
+                                                 now + 10);
+    check(revoked.status == sha::auth::PasswordChangeResult::Status::Ok, "second change works");
+    check(revoked.revoked_sessions >= 1, "logout_others revokes the other session",
+          std::to_string(revoked.revoked_sessions));
+    check(service.authorize(site, second.session_id, "/", context("10.0.0.21"), now + 11).status ==
+              sha::auth::AuthzStatus::LoginRequired,
+          "revoked session needs a new login");
+    check(service.authorize(site, first.session_id, "/", context("10.0.0.20"), now + 11).status ==
+              sha::auth::AuthzStatus::Allow,
+          "the current session is kept");
+}
+
 void test_host_and_cookie() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -346,6 +427,7 @@ int main() {
     test_rate_limit();
     test_host_and_cookie();
     test_step_up();
+    test_password_change_and_unbind();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

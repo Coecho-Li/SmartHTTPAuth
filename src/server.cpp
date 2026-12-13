@@ -405,6 +405,112 @@ std::string mfa_page(const MfaPageState& state) {
     return html;
 }
 
+struct ManagePageState {
+    std::string site_id;
+    std::string rd;
+    std::string csrf;
+    std::string username;
+    int score = 0;
+    std::string error;
+    std::string notice;
+    bool totp_enabled = false;
+    bool totp_enrolled = false;
+    bool recovery_enabled = false;
+    std::size_t recovery_left = 0;
+    std::vector<std::string> new_codes;
+};
+
+std::string manage_page(const ManagePageState& state) {
+    std::string html;
+    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+    html += "<title>账号管理 - " + html_escape(state.site_id) + "</title><style>";
+    html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
+            "main{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
+            "rgba(0,0,0,.08);width:min(92vw,28rem)}h1{font-size:1.25rem;margin:0 0 .25rem}"
+            "h2{font-size:.95rem;margin:1.5rem 0 .5rem;border-top:1px solid #eee;padding-top:1rem}"
+            ".meta{color:#666;font-size:.85rem;margin-bottom:.5rem}"
+            "label{display:block;font-size:.85rem;color:#444;margin:.6rem 0 .25rem}"
+            "input[type=text],input[type=password]{width:100%;padding:.55rem;border:1px solid "
+            "#ccd;border-radius:6px;box-sizing:border-box;font-size:1rem}"
+            "button{margin-top:.9rem;width:100%;padding:.6rem;border:0;border-radius:6px;"
+            "background:#14181d;color:#fff;font-size:.95rem;cursor:pointer}"
+            ".danger{background:#a11}.error{background:#fdecec;color:#a11;padding:.6rem;"
+            "border-radius:6px;font-size:.85rem}.notice{background:#e9f7ee;color:#14532d;"
+            "padding:.6rem;border-radius:6px;font-size:.85rem}"
+            ".hint{font-size:.8rem;color:#666}.codes{font-family:ui-monospace,monospace;"
+            "display:grid;grid-template-columns:1fr 1fr;gap:.25rem 1rem;background:#f3f4f6;"
+            "padding:.75rem;border-radius:6px}.check{display:flex;align-items:center;gap:.4rem;"
+            "font-size:.85rem;color:#444;margin-top:.75rem}.footer{margin-top:1.25rem;"
+            "font-size:.85rem;display:flex;gap:1rem}";
+    html += "</style></head><body><main>";
+    html += "<h1>" + html_escape(state.site_id) + " · 账号管理</h1>";
+    html += "<div class=\"meta\">" + html_escape(state.username) + " · 当前积分 " +
+            std::to_string(state.score) + "</div>";
+    if (!state.error.empty()) {
+        html += "<div class=\"error\">" + html_escape(state.error) + "</div>";
+    }
+    if (!state.notice.empty()) {
+        html += "<div class=\"notice\">" + html_escape(state.notice) + "</div>";
+    }
+
+    const std::string hidden = "<input type=\"hidden\" name=\"rd\" value=\"" +
+                               html_escape(state.rd) + "\"><input type=\"hidden\" name=\"csrf\" value=\"" +
+                               html_escape(state.csrf) + "\">";
+
+    html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+            "<input type=\"hidden\" name=\"action\" value=\"change_password\">"
+            "<h2>修改密码</h2>"
+            "<label for=\"old-password\">原密码</label>"
+            "<input id=\"old-password\" name=\"old_password\" type=\"password\" "
+            "autocomplete=\"current-password\" required>"
+            "<label for=\"new-password\">新密码</label>"
+            "<input id=\"new-password\" name=\"new_password\" type=\"password\" "
+            "autocomplete=\"new-password\" required>"
+            "<label for=\"confirm-password\">确认新密码</label>"
+            "<input id=\"confirm-password\" name=\"confirm_password\" type=\"password\" "
+            "autocomplete=\"new-password\" required>"
+            "<label class=\"check\"><input type=\"checkbox\" name=\"logout_others\" "
+            "value=\"1\">退出其他设备（默认不勾选）</label>"
+            "<button type=\"submit\">更新密码</button></form>";
+
+    if (state.totp_enabled && state.totp_enrolled) {
+        html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"unbind_totp\">"
+                "<h2>解绑验证器</h2><p class=\"hint\">解绑后需要重新绑定才能使用 TOTP。</p>"
+                "<label for=\"unbind-password\">密码</label>"
+                "<input id=\"unbind-password\" name=\"password\" type=\"password\" "
+                "autocomplete=\"current-password\" required>"
+                "<button class=\"danger\" type=\"submit\">解绑 TOTP</button></form>";
+    }
+
+    if (state.recovery_enabled) {
+        html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"new_recovery\">"
+                "<h2>恢复码</h2><p class=\"hint\">当前剩余 " +
+                std::to_string(state.recovery_left) +
+                " 个。重新生成会让所有旧恢复码失效。</p>"
+                "<label for=\"recovery-password\">密码</label>"
+                "<input id=\"recovery-password\" name=\"password\" type=\"password\" "
+                "autocomplete=\"current-password\" required>"
+                "<button type=\"submit\">重新生成恢复码</button></form>";
+    }
+
+    if (!state.new_codes.empty()) {
+        html += "<p class=\"hint\">请立即保存，每码只能用一次。</p><div class=\"codes\">";
+        for (const std::string& code : state.new_codes) {
+            html += "<span>" + html_escape(code) + "</span>";
+        }
+        html += "</div>";
+    }
+
+    html += "<div class=\"footer\"><a href=\"" + html_escape(state.rd) +
+            "\">返回</a><a href=\"/auth/logout\">退出登录</a></div>";
+    html += "</main></body></html>";
+    return html;
+}
+
 std::string display_site_id(const config::Site& site) { return site.id; }
 
 struct RequestInfo {
@@ -542,6 +648,20 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
             if (request.method() == http::verb::post) {
                 return submit_mfa(*site, request, context, version);
+            }
+            return make_response(http::status::method_not_allowed, version, "method not allowed",
+                                 "text/plain; charset=utf-8");
+        }
+        if (info.path == "/auth/manage") {
+            if (site == nullptr || site->mode != config::SiteMode::Mixed) {
+                return make_response(http::status::not_found, version, "unknown site",
+                                     "text/plain; charset=utf-8");
+            }
+            if (request.method() == http::verb::get) {
+                return show_manage(*site, request, info.query, context, version);
+            }
+            if (request.method() == http::verb::post) {
+                return submit_manage(*site, request, context, version);
             }
             return make_response(http::status::method_not_allowed, version, "method not allowed",
                                  "text/plain; charset=utf-8");
@@ -770,6 +890,168 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
         return response;
+    }
+
+    void fill_manage_state(const config::Site& site, const auth::AuthzResult& authz,
+                           ManagePageState* state) {
+        state->username = authz.user.username;
+        state->score = authz.session.score;
+        state->totp_enabled = auth::Service::method_enabled(site, "totp");
+        state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
+        mfa::Manager* manager = service_.mfa_for(site);
+        if (manager != nullptr) {
+            state->totp_enrolled = manager->totp_enrolled(authz.session.user_id);
+            state->recovery_left = manager->recovery_codes_left(authz.session.user_id);
+        }
+    }
+
+    http::response<http::string_body> render_manage(const ManagePageState& state,
+                                                    unsigned version, bool secure) {
+        auto response = make_response(http::status::ok, version, manage_page(state),
+                                      "text/html; charset=utf-8");
+        response.set(http::field::set_cookie,
+                     cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
+        response.set("Content-Security-Policy",
+                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        response.set("X-Frame-Options", "DENY");
+        response.set("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    http::response<http::string_body> show_manage(
+        const config::Site& site, const http::request<http::string_body>& request,
+        std::string_view query, const auth::RequestContext& context, unsigned version) {
+        const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
+        const std::string cookie = session_cookie(site, request);
+        if (cookie.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+        const std::string csrf_cookie =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_csrf")
+                .value_or(std::string{});
+        const std::string csrf = csrf_cookie.empty() ? crypto::random_token(16) : csrf_cookie;
+
+        const auto authz = service_.authorize(site, cookie, auth::Service::manage_path(site),
+                                              context, now_ms());
+        if (authz.status != auth::AuthzStatus::Allow) {
+            if (authz.status == auth::AuthzStatus::Forbidden ||
+                authz.status == auth::AuthzStatus::BadRequest) {
+                return make_response(authz.status == auth::AuthzStatus::Forbidden
+                                         ? http::status::forbidden
+                                         : http::status::bad_request,
+                                     version, "forbidden", "text/plain; charset=utf-8");
+            }
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        ManagePageState state;
+        state.site_id = display_site_id(site);
+        state.rd = rd;
+        state.csrf = csrf;
+        fill_manage_state(site, authz, &state);
+        return render_manage(state, version, request_is_secure(request));
+    }
+
+    http::response<http::string_body> submit_manage(
+        const config::Site& site, const http::request<http::string_body>& request,
+        const auth::RequestContext& base_context, unsigned version) {
+        const Form form = parse_form(request.body());
+        const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
+        const std::string csrf_cookie =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_csrf")
+                .value_or(std::string{});
+        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
+        if (csrf_cookie.empty() || !crypto::constant_time_equal(csrf_cookie, csrf_field)) {
+            return make_response(http::status::forbidden, version, "csrf validation failed",
+                                 "text/plain; charset=utf-8");
+        }
+
+        const std::string cookie = session_cookie(site, request);
+        if (cookie.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        const auto before = service_.authorize(site, cookie, auth::Service::manage_path(site),
+                                               base_context, now_ms());
+        if (before.status != auth::AuthzStatus::Allow) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        const std::string action = form_field(form, "action").value_or(std::string{});
+        const std::string password = form_field(form, "password").value_or(std::string{});
+        ManagePageState state;
+        state.site_id = display_site_id(site);
+        state.rd = rd;
+        state.csrf = csrf_cookie;
+
+        const auto now = now_ms();
+        if (action == "change_password") {
+            const std::string old_password = form_field(form, "old_password").value_or("");
+            const std::string new_password = form_field(form, "new_password").value_or("");
+            const std::string confirm = form_field(form, "confirm_password").value_or("");
+            const bool logout_others = form_field(form, "logout_others").has_value();
+            if (new_password != confirm) {
+                state.error = "两次输入的新密码不一致";
+            } else {
+                const auto result = service_.change_password(site, cookie, old_password,
+                                                             new_password, logout_others,
+                                                             base_context, now);
+                if (result.status == auth::PasswordChangeResult::Status::Ok) {
+                    state.notice = result.revoked_sessions == 0
+                                       ? "密码已更新。"
+                                       : "密码已更新，并退出了 " +
+                                             std::to_string(result.revoked_sessions) +
+                                             " 个其他设备。";
+                } else if (result.status ==
+                           auth::PasswordChangeResult::Status::InvalidOldPassword) {
+                    state.error = "原密码错误";
+                } else if (result.status == auth::PasswordChangeResult::Status::TooShort) {
+                    state.error = "新密码太短";
+                } else {
+                    state.error = "无法更新密码";
+                }
+            }
+        } else if (action == "unbind_totp") {
+            const auto result = service_.unbind_totp(site, cookie, password, base_context, now);
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                state.notice = "验证器已解绑。";
+            } else {
+                state.error = result.status == auth::StepUpResult::Status::Invalid
+                                  ? "密码错误"
+                                  : "无法解绑验证器";
+            }
+        } else if (action == "new_recovery") {
+            const auto result =
+                service_.regenerate_recovery_codes(site, cookie, password, base_context, now);
+            if (result.status == auth::RecoveryResult::Status::Ok) {
+                state.new_codes = result.codes;
+                state.notice = "已生成新的恢复码，旧的恢复码全部失效。";
+            } else {
+                state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
+                                  ? "密码错误"
+                                  : "无法生成恢复码";
+            }
+        } else {
+            state.error = "未知操作";
+        }
+
+        // Re-check the page threshold: unbinding a factor can lower the score.
+        const auto after = service_.authorize(site, cookie, auth::Service::manage_path(site),
+                                              base_context, now_ms());
+        if (after.status != auth::AuthzStatus::Allow) {
+            return redirect_response("/auth/mfa?rd=" +
+                                         url_encode(auth::Service::manage_path(site)),
+                                     version);
+        }
+        fill_manage_state(site, after, &state);
+        if (!state.new_codes.empty()) {
+            state.recovery_left = state.new_codes.size();
+        }
+        return render_manage(state, version, request_is_secure(request));
     }
 
     http::response<http::string_body> show_mfa(

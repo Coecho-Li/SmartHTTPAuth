@@ -672,6 +672,109 @@ RecoveryResult Service::regenerate_recovery_codes(const config::Site& site,
     return result;
 }
 
+std::string Service::manage_path(const config::Site& site) {
+    return site.manage_path.value_or("/auth/manage");
+}
+
+PasswordChangeResult Service::change_password(const config::Site& site,
+                                              std::string_view session_id,
+                                              std::string_view old_password,
+                                              std::string_view new_password,
+                                              bool logout_others,
+                                              const RequestContext& context,
+                                              std::int64_t now) {
+    PasswordChangeResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = PasswordChangeResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    if (!verify_user_password(site, user, old_password, context, now)) {
+        result.status = PasswordChangeResult::Status::InvalidOldPassword;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    const auto ns = config_.namespaces.find(site.ns);
+    const int minimum = ns == config_.namespaces.end() ? 8 : ns->second.password_min_length;
+    if (static_cast<int>(new_password.size()) < minimum) {
+        result.status = PasswordChangeResult::Status::TooShort;
+        result.detail = "password is too short";
+        return result;
+    }
+
+    auto* store = dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
+    if (store == nullptr) {
+        result.status = PasswordChangeResult::Status::Internal;
+        result.detail = "namespace is not writable";
+        return result;
+    }
+
+    std::string hash;
+    try {
+        hash = crypto::hash_password(new_password);
+    } catch (const std::exception& error) {
+        result.status = PasswordChangeResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    if (!store->set_password(user.username_lower, hash, now)) {
+        result.status = PasswordChangeResult::Status::Internal;
+        result.detail = "user disappeared";
+        return result;
+    }
+
+    if (logout_others) {
+        result.revoked_sessions = sessions_->revoke_user(user.username_lower, session_id);
+    }
+    result.status = PasswordChangeResult::Status::Ok;
+    audit(site, &user, user.username, "password_change", "success", context,
+          logout_others ? "other sessions revoked" : "other sessions kept", now);
+    return result;
+}
+
+StepUpResult Service::unbind_totp(const config::Site& site,
+                                  std::string_view session_id,
+                                  std::string_view password,
+                                  const RequestContext& context,
+                                  std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "totp")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "totp unavailable";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    manager->unbind_totp(record.user_id);
+
+    std::vector<std::string> factors = split_factors(record.factors);
+    factors.erase(std::remove(factors.begin(), factors.end(), "totp"), factors.end());
+    const std::string joined = join_factors(factors);
+    result.score = score_for(joined);
+    if (system_->update_session_factors(session_id, result.score, joined)) {
+        sessions_->invalidate(session_id);
+    }
+    result.user_id = user.username_lower;
+    result.status = StepUpResult::Status::Ok;
+    audit(site, &user, user.username, "mfa_unbind", "success", context, "totp", now);
+    return result;
+}
+
 bool Service::logout(std::string_view session_id) {
     if (session_id.empty()) {
         return false;

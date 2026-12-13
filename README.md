@@ -17,10 +17,11 @@ ACL), TOML config loading with startup validation, example configs, Argon2id
 password hashing, SQLite/MySQL user stores with CSV/TXT/inline sources,
 server-side sessions with sliding expiry and remember-me, the HTTP listener
 (`/_auth` validation, `/auth/login`, `/auth/logout`, `/auth/health`, Basic
-credentials for `basic` sites, identity headers), and TOTP step-up
-(enrollment with a password re-check, replay protection, recovery codes).
-Not yet implemented: WebAuthn, email OTP, OAuth + CEL, ticket issuance for
-nginx njs, admin console, PostgreSQL.
+credentials for `basic` sites, identity headers), TOTP step-up (enrollment with
+a password re-check, replay protection, recovery codes) and a self-service
+account page (`/auth/manage`: password change with optional logout of other
+devices, TOTP unbinding). Not yet implemented: WebAuthn, email OTP, OAuth +
+CEL, ticket issuance for nginx njs, admin console, PostgreSQL.
 
 ## Documentation
 

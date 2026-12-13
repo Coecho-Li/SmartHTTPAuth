@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -78,6 +79,13 @@ struct RecoveryResult {
     enum class Status { Ok, NoSession, NotConfigured, InvalidPassword, RateLimited, Internal };
     Status status = Status::Internal;
     std::vector<std::string> codes;
+    std::string detail;
+};
+
+struct PasswordChangeResult {
+    enum class Status { Ok, NoSession, InvalidOldPassword, TooShort, RateLimited, Internal };
+    Status status = Status::Internal;
+    std::size_t revoked_sessions = 0;
     std::string detail;
 };
 
@@ -159,6 +167,26 @@ class Service {
                                          std::string_view code,
                                          const RequestContext& context,
                                          std::int64_t now);
+
+    // Changes the password of the session user. `logout_others` revokes every
+    // other session of the user (remember-me cookies included).
+    PasswordChangeResult change_password(const config::Site& site,
+                                         std::string_view session_id,
+                                         std::string_view old_password,
+                                         std::string_view new_password,
+                                         bool logout_others,
+                                         const RequestContext& context,
+                                         std::int64_t now);
+
+    // Removes the TOTP enrollment after re-checking the password.
+    StepUpResult unbind_totp(const config::Site& site,
+                             std::string_view session_id,
+                             std::string_view password,
+                             const RequestContext& context,
+                             std::int64_t now);
+
+    // Path used for the self-service page threshold.
+    static std::string manage_path(const config::Site& site);
 
     // Replaces the recovery codes and returns the new plaintext codes.
     RecoveryResult regenerate_recovery_codes(const config::Site& site,

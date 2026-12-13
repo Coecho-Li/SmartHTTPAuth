@@ -163,6 +163,8 @@ bool Manager::consume_recovery_code(std::string_view user_id, std::string_view c
     return store_.consume_recovery_code(user_id, hash, now);
 }
 
+void Manager::unbind_totp(std::string_view user_id) { store_.delete_totp(user_id); }
+
 void Manager::reset_factors(std::string_view user_id) {
     store_.delete_totp(user_id);
     store_.delete_recovery_codes(user_id);

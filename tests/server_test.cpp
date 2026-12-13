@@ -401,6 +401,78 @@ void test_csrf_and_open_redirect() {
     worker.join();
 }
 
+void test_manage_page() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.points = {{"password", 2}, {"totp", 5}, {"recovery", 3}};
+    config.sites.front().methods = {"password", "totp", "recovery"};
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    sha::server::Server server(service);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    const auto login_page = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                                 {{"Host", "blog.example"}});
+    const std::string csrf = set_cookie_value(login_page, "sha_csrf");
+    const auto login = send(target, http::verb::post, "/auth/login",
+                            "username=Alice&password=alice-secret&rd=%2F&csrf=" + csrf,
+                            {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    const std::string session = set_cookie_value(login, "sha_corp");
+    check(login.result() == http::status::found && !session.empty(), "login for the manage page");
+
+    const auto page = send(target, http::verb::get, "/auth/manage?rd=%2F", "",
+                           {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
+    check(page.result() == http::status::ok, "manage page is served");
+    check(page.body().find("修改密码") != std::string::npos, "manage page offers password change");
+    check(page.body().find("name=\"logout_others\" value=\"1\">") != std::string::npos,
+          "logout other devices is unchecked by default");
+    check(page.body().find("logout_others\" value=\"1\" checked") == std::string::npos,
+          "logout other devices has no checked attribute");
+    const std::string manage_csrf = set_cookie_value(page, "sha_csrf");
+    check(!manage_csrf.empty(), "manage page sets a csrf cookie");
+
+    const std::string cookies =
+        "sha_corp=" + session + "; sha_csrf=" + manage_csrf;
+
+    const auto wrong_old = send(
+        target, http::verb::post, "/auth/manage",
+        "action=change_password&old_password=nope&new_password=brand-new&confirm_password="
+        "brand-new&rd=%2F&csrf=" + manage_csrf,
+        {{"Host", "blog.example"}, {"Cookie", cookies}});
+    check(wrong_old.result() == http::status::ok, "wrong old password re-renders");
+    check(wrong_old.body().find("原密码错误") != std::string::npos, "wrong old password is reported");
+
+    const auto mismatch = send(
+        target, http::verb::post, "/auth/manage",
+        "action=change_password&old_password=alice-secret&new_password=brand-new&"
+        "confirm_password=other&rd=%2F&csrf=" + manage_csrf,
+        {{"Host", "blog.example"}, {"Cookie", cookies}});
+    check(mismatch.body().find("两次输入的新密码不一致") != std::string::npos,
+          "mismatched confirmation is reported");
+
+    const auto changed = send(
+        target, http::verb::post, "/auth/manage",
+        "action=change_password&old_password=alice-secret&new_password=brand-new&"
+        "confirm_password=brand-new&logout_others=1&rd=%2F&csrf=" + manage_csrf,
+        {{"Host", "blog.example"}, {"Cookie", cookies}});
+    check(changed.result() == http::status::ok, "password change re-renders");
+    check(changed.body().find("密码已更新") != std::string::npos, "password change is confirmed");
+
+    const auto relogin_page = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                                   {{"Host", "blog.example"}});
+    const std::string new_csrf = set_cookie_value(relogin_page, "sha_csrf");
+    const auto relogin = send(target, http::verb::post, "/auth/login",
+                              "username=Alice&password=brand-new&rd=%2F&csrf=" + new_csrf,
+                              {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + new_csrf}});
+    check(relogin.result() == http::status::found, "the new password logs in");
+
+    server.stop();
+    worker.join();
+}
+
 void test_basic_mode() {
     Fixture fixture;
     sha::config::Config config = fixture.make_config();
@@ -449,6 +521,7 @@ int main() {
     test_csrf_and_open_redirect();
     test_basic_mode();
     test_mfa_flow();
+    test_manage_page();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

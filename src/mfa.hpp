@@ -77,6 +77,9 @@ class Manager {
     // Removes every second factor (TOTP, recovery codes, WebAuthn) of a user.
     void reset_factors(std::string_view user_id);
 
+    // Removes the TOTP enrollment only, leaving recovery codes intact.
+    void unbind_totp(std::string_view user_id);
+
     static std::vector<std::string> generate_recovery_code_plaintext();
 
    private:
