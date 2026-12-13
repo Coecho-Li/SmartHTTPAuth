@@ -497,6 +497,9 @@ from = "auth@example.com"
 
 [oauth.providers.corp]
 issuer = "https://idp.example.com"
+authorize_url = "https://idp.example.com/oauth/authorize"
+token_url = "https://idp.example.com/oauth/token"
+userinfo_url = "https://idp.example.com/oauth/userinfo"
 client_id = "..."
 client_secret_env = "SHA_OAUTH_CORP_SECRET"
 scopes = ["openid", "email", "profile"]

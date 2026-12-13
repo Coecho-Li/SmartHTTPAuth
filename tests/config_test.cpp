@@ -159,6 +159,9 @@ domain = ".example.com"
 
 [oauth.providers.corp]
 issuer = "https://idp.example.com"
+authorize_url = "https://idp.example.com/authorize"
+token_url = "https://idp.example.com/token"
+userinfo_url = "https://idp.example.com/userinfo"
 client_id = "abc"
 client_secret_env = "CORP_SECRET"
 scopes = ["openid", "email"]
