@@ -27,7 +27,7 @@ struct SessionRecord {
     std::string site;
     std::string mode;
     int score = 0;
-    std::string factors;            // JSON object, may be empty
+    std::string factors;            // comma separated factor names, may be empty
     std::string external_identity;  // JSON object, may be empty
     std::int64_t auth_time = 0;
     std::int64_t created_at = 0;
@@ -69,6 +69,9 @@ class SystemStore {
 
     // Returns false when the session does not exist or was revoked.
     bool touch_session(std::string_view id, std::int64_t last_seen);
+
+    // Replaces the score and factor list after a successful step-up factor.
+    bool update_session_factors(std::string_view id, int score, std::string_view factors);
     bool revoke_session(std::string_view id);
 
     // Revokes every session of a user except `keep_id` (may be empty).

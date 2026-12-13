@@ -15,11 +15,12 @@ proxies application traffic.
 policy engine (normalization, prefix matching, inheritance, `::allow_relax`,
 ACL), TOML config loading with startup validation, example configs, Argon2id
 password hashing, SQLite/MySQL user stores with CSV/TXT/inline sources,
-server-side sessions with sliding expiry and remember-me, and the HTTP listener
+server-side sessions with sliding expiry and remember-me, the HTTP listener
 (`/_auth` validation, `/auth/login`, `/auth/logout`, `/auth/health`, Basic
-credentials for `basic` sites, identity headers). Not yet implemented: step-up
-MFA (TOTP, WebAuthn, email OTP, recovery codes), OAuth + CEL, ticket issuance
-for nginx njs, admin console, PostgreSQL.
+credentials for `basic` sites, identity headers), and TOTP step-up
+(enrollment with a password re-check, replay protection, recovery codes).
+Not yet implemented: WebAuthn, email OTP, OAuth + CEL, ticket issuance for
+nginx njs, admin console, PostgreSQL.
 
 ## Documentation
 

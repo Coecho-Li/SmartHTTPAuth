@@ -428,7 +428,7 @@ password = 5
 totp = 5
 webauthn = 10
 email_otp = 3
-recovery_code = 3
+recovery = 3
 
 [smtp]
 host = "smtp.example.com"

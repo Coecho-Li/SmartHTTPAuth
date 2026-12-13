@@ -65,6 +65,9 @@ class Manager {
     Status validate(std::string_view id, std::int64_t now, store::SessionRecord* out);
 
     bool revoke(std::string_view id);
+
+    // Drops the cached copy so the next validate() re-reads the row.
+    void invalidate(std::string_view id);
     std::size_t revoke_user(std::string_view user_id, std::string_view keep_id);
 
     // Deletes expired rows and drops stale cache entries.

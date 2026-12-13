@@ -4,6 +4,9 @@
 #include "store_system.hpp"
 
 #include "crypto.hpp"
+#include "otp.hpp"
+#include "store_users.hpp"
+#include "time_util.hpp"
 
 #include <unistd.h>
 
@@ -142,16 +145,19 @@ struct Fixture {
         system =
             sha::store::open_sqlite_system_store((root / "system.db").string());
 
-        sha::config::InlineUser alice;
-        alice.username = "Alice";
-        alice.password_hash = sha::crypto::hash_password("alice-secret");
-        alice.groups = {"ops", "staff"};
+        const std::string user_db = (root / "users.db").string();
+        {
+            const auto store = sha::store::open_sqlite_user_store(user_db, "corp");
+            store->create_user("u-alice", "Alice",
+                               sha::crypto::hash_password("alice-secret"), {"ops", "staff"},
+                               1000);
+        }
 
         sha::config::Namespace ns;
         ns.name = "corp";
         ns.type = sha::config::NamespaceType::Mixed;
-        ns.store = sha::config::Store::Inline;
-        ns.inline_user = alice;
+        ns.store = sha::config::Store::Sqlite;
+        ns.dsn = user_db;
         config.namespaces.emplace("corp", ns);
 
         sha::policy::Rule private_rule;
@@ -182,6 +188,7 @@ struct Fixture {
 
         config.points = {{"password", 2}};
         config.server.listen = "tcp:127.0.0.1:0";
+        config.server.data_dir = root.string();
         config.security.rate_limit_attempts = 100;
     }
 
@@ -292,6 +299,77 @@ void test_login_flow() {
     worker.join();
 }
 
+void test_mfa_flow() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.points = {{"password", 2}, {"totp", 5}, {"recovery", 3}};
+    config.sites.front().methods = {"password", "totp", "recovery"};
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    sha::server::Server server(service);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    // Password alone is below /admin (2 < 3): login goes to the MFA page.
+    const auto page = send(target, http::verb::get, "/auth/login?rd=%2Fadmin", "",
+                           {{"Host", "blog.example"}});
+    const std::string csrf = set_cookie_value(page, "sha_csrf");
+    const auto login = send(target, http::verb::post, "/auth/login",
+                            "username=Alice&password=alice-secret&rd=%2Fadmin&csrf=" + csrf,
+                            {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(login.result() == http::status::found, "login redirects");
+    check(header(login, http::field::location) == "/auth/mfa?rd=/admin",
+          "login asks for a second factor");
+    const std::string session = set_cookie_value(login, "sha_corp");
+
+    // The MFA page offers enrollment when no factor is bound.
+    const auto mfa = send(target, http::verb::get, "/auth/mfa?rd=%2Fadmin", "",
+                          {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
+    check(mfa.result() == http::status::ok, "mfa page is served");
+    check(mfa.body().find("绑定验证器") != std::string::npos, "mfa page offers totp enrollment");
+    const std::string mfa_csrf = set_cookie_value(mfa, "sha_csrf");
+    check(!mfa_csrf.empty(), "mfa page sets a csrf cookie");
+
+    // Start enrollment: the secret is rendered for the user.
+    const auto begin = send(
+        target, http::verb::post, "/auth/mfa",
+        "action=enroll_totp&password=alice-secret&rd=%2Fadmin&csrf=" + mfa_csrf,
+        {{"Host", "blog.example"},
+         {"Cookie", "sha_corp=" + session + "; sha_csrf=" + mfa_csrf}});
+    check(begin.result() == http::status::ok, "enrollment page is served");
+    const std::string marker = "<div class=\"secret\">";
+    const std::size_t start = begin.body().find(marker);
+    check(start != std::string::npos, "enrollment shows the secret");
+    std::string secret_base32;
+    if (start != std::string::npos) {
+        const std::size_t value_start = start + marker.size();
+        const std::size_t end = begin.body().find("</div>", value_start);
+        secret_base32 = begin.body().substr(value_start, end - value_start);
+    }
+    check(secret_base32.size() == 32, "secret is base32", secret_base32);
+
+    const std::string secret = sha::otp::base32_decode(secret_base32);
+    const std::string code = sha::otp::code_at(secret, sha::otp::step_at(sha::now_ms()), 6);
+    const auto confirm = send(target, http::verb::post, "/auth/mfa",
+                              "action=confirm_totp&code=" + code + "&rd=%2Fadmin&csrf=" + mfa_csrf,
+                              {{"Host", "blog.example"},
+                               {"Cookie", "sha_corp=" + session + "; sha_csrf=" + mfa_csrf}});
+    check(confirm.result() == http::status::found, "confirmed enrollment redirects");
+    check(header(confirm, http::field::location) == "/admin", "confirmed enrollment reaches rd");
+
+    const auto allowed = send(target, http::verb::get, "/_auth", "",
+                              {{"Host", "blog.example"},
+                               {"X-Original-URI", "/admin"},
+                               {"Cookie", "sha_corp=" + session}});
+    check(allowed.result() == http::status::ok, "stepped-up session passes /admin");
+    check(header(allowed, "X-Auth-Score") == "7", "score reflects password and totp");
+
+    server.stop();
+    worker.join();
+}
+
 void test_csrf_and_open_redirect() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -370,6 +448,7 @@ int main() {
     test_login_flow();
     test_csrf_and_open_redirect();
     test_basic_mode();
+    test_mfa_flow();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

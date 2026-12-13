@@ -366,6 +366,228 @@ std::unique_ptr<SqlUserStore> open_sqlite_user_store(const std::string& path,
     return std::make_unique<SqlUserStore>(std::move(database), namespace_name);
 }
 
+std::optional<users::User> SqlUserStore::find_by_id(std::string_view id) const {
+    std::lock_guard lock(mutex_);
+    users::User user;
+    {
+        auto statement = database_->prepare(
+            "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
+            "FROM users WHERE id = ?");
+        statement->bind(1, id);
+        if (!statement->step()) {
+            return std::nullopt;
+        }
+        user = read_user(*statement);
+    }
+    user.groups = read_groups(user.id);
+    return user;
+}
+
+std::optional<TotpRecord> SqlUserStore::find_totp(std::string_view user_id) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT user_id, secret_enc, digits, period, confirmed_at, last_step FROM totp "
+        "WHERE user_id = ?");
+    statement->bind(1, user_id);
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    TotpRecord record;
+    record.user_id = statement->column_text(0);
+    record.secret_enc = statement->column_text(1);
+    record.digits = static_cast<int>(statement->column_int(2));
+    record.period = static_cast<int>(statement->column_int(3));
+    if (!statement->column_null(4)) {
+        record.confirmed_at = statement->column_int(4);
+    }
+    if (!statement->column_null(5)) {
+        record.last_step = statement->column_int(5);
+    }
+    return record;
+}
+
+void SqlUserStore::upsert_totp(const TotpRecord& record) {
+    std::lock_guard lock(mutex_);
+    // Clearing confirmed_at when the secret changes forces a fresh code before
+    // the new secret is trusted.
+    {
+        auto remove = database_->prepare("DELETE FROM totp WHERE user_id = ?");
+        remove->bind(1, record.user_id);
+        remove->step();
+    }
+    auto insert = database_->prepare(
+        "INSERT INTO totp (user_id, secret_enc, digits, period, confirmed_at, last_step) "
+        "VALUES (?, ?, ?, ?, ?, ?)");
+    insert->bind(1, record.user_id);
+    insert->bind(2, record.secret_enc);
+    insert->bind(3, static_cast<std::int64_t>(record.digits));
+    insert->bind(4, static_cast<std::int64_t>(record.period));
+    if (record.confirmed_at.has_value()) {
+        insert->bind(5, *record.confirmed_at);
+    } else {
+        insert->bind_null(5);
+    }
+    if (record.last_step.has_value()) {
+        insert->bind(6, *record.last_step);
+    } else {
+        insert->bind_null(6);
+    }
+    insert->step();
+}
+
+void SqlUserStore::confirm_totp(std::string_view user_id, std::int64_t confirmed_at) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("UPDATE totp SET confirmed_at = ? WHERE user_id = ?");
+    statement->bind(1, confirmed_at);
+    statement->bind(2, user_id);
+    statement->step();
+}
+
+void SqlUserStore::set_totp_last_step(std::string_view user_id, std::int64_t last_step) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("UPDATE totp SET last_step = ? WHERE user_id = ?");
+    statement->bind(1, last_step);
+    statement->bind(2, user_id);
+    statement->step();
+}
+
+void SqlUserStore::delete_totp(std::string_view user_id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM totp WHERE user_id = ?");
+    statement->bind(1, user_id);
+    statement->step();
+}
+
+void SqlUserStore::replace_recovery_codes(std::string_view user_id,
+                                          const std::vector<std::string>& code_hashes,
+                                          std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    db::Transaction transaction(*database_);
+    {
+        auto remove = database_->prepare("DELETE FROM recovery_codes WHERE user_id = ?");
+        remove->bind(1, user_id);
+        remove->step();
+    }
+    for (const std::string& hash : code_hashes) {
+        auto insert = database_->prepare(
+            "INSERT INTO recovery_codes (user_id, code_hash, used_at) VALUES (?, ?, ?)");
+        insert->bind(1, user_id);
+        insert->bind(2, hash);
+        insert->bind_null(3);
+        insert->step();
+    }
+    (void)now;
+    transaction.commit();
+}
+
+bool SqlUserStore::consume_recovery_code(std::string_view user_id,
+                                         std::string_view code_hash,
+                                         std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? "
+        "AND used_at IS NULL");
+    statement->bind(1, now);
+    statement->bind(2, user_id);
+    statement->bind(3, code_hash);
+    statement->step();
+    return database_->changes() > 0;
+}
+
+std::size_t SqlUserStore::count_unused_recovery_codes(std::string_view user_id) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at IS NULL");
+    statement->bind(1, user_id);
+    if (!statement->step()) {
+        return 0;
+    }
+    return static_cast<std::size_t>(statement->column_int(0));
+}
+
+void SqlUserStore::delete_recovery_codes(std::string_view user_id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM recovery_codes WHERE user_id = ?");
+    statement->bind(1, user_id);
+    statement->step();
+}
+
+std::vector<WebAuthnCredential> SqlUserStore::list_webauthn(std::string_view user_id,
+                                                           std::string_view rp_id) const {
+    std::lock_guard lock(mutex_);
+    const bool all = rp_id.empty();
+    auto statement = database_->prepare(
+        all ? "SELECT id, user_id, rp_id, credential_id, public_key, sign_count, transports, "
+              "aaguid, label, created_at, last_used_at FROM webauthn_credentials "
+              "WHERE user_id = ? ORDER BY created_at"
+            : "SELECT id, user_id, rp_id, credential_id, public_key, sign_count, transports, "
+              "aaguid, label, created_at, last_used_at FROM webauthn_credentials "
+              "WHERE user_id = ? AND rp_id = ? ORDER BY created_at");
+    statement->bind(1, user_id);
+    if (!all) {
+        statement->bind(2, rp_id);
+    }
+    std::vector<WebAuthnCredential> result;
+    while (statement->step()) {
+        WebAuthnCredential credential;
+        credential.id = statement->column_text(0);
+        credential.user_id = statement->column_text(1);
+        credential.rp_id = statement->column_text(2);
+        credential.credential_id = statement->column_text(3);
+        credential.public_key = statement->column_text(4);
+        credential.sign_count = statement->column_int(5);
+        credential.transports = statement->column_text(6);
+        credential.aaguid = statement->column_text(7);
+        credential.label = statement->column_text(8);
+        credential.created_at = statement->column_int(9);
+        if (!statement->column_null(10)) {
+            credential.last_used_at = statement->column_int(10);
+        }
+        result.push_back(std::move(credential));
+    }
+    return result;
+}
+
+void SqlUserStore::insert_webauthn(const WebAuthnCredential& credential) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "INSERT INTO webauthn_credentials (id, user_id, rp_id, credential_id, public_key, "
+        "sign_count, transports, aaguid, label, created_at, last_used_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    statement->bind(1, credential.id);
+    statement->bind(2, credential.user_id);
+    statement->bind(3, credential.rp_id);
+    statement->bind(4, credential.credential_id);
+    statement->bind(5, credential.public_key);
+    statement->bind(6, credential.sign_count);
+    statement->bind(7, credential.transports);
+    statement->bind(8, credential.aaguid);
+    statement->bind(9, credential.label);
+    statement->bind(10, credential.created_at);
+    statement->bind(11, credential.last_used_at);
+    statement->step();
+}
+
+void SqlUserStore::update_webauthn(std::string_view id, std::int64_t sign_count,
+                                   std::int64_t last_used_at, std::string_view label) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ?, label = ? "
+        "WHERE id = ?");
+    statement->bind(1, sign_count);
+    statement->bind(2, last_used_at);
+    statement->bind(3, label);
+    statement->bind(4, id);
+    statement->step();
+}
+
+void SqlUserStore::delete_webauthn(std::string_view id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM webauthn_credentials WHERE id = ?");
+    statement->bind(1, id);
+    statement->step();
+}
+
 std::unique_ptr<SqlUserStore> open_user_store(const config::Namespace& ns) {
     std::unique_ptr<db::Database> database;
     switch (ns.store) {

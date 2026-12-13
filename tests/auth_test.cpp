@@ -9,6 +9,7 @@
 #include <string>
 
 #include "crypto.hpp"
+#include "otp.hpp"
 #include "store_users.hpp"
 
 namespace fs = std::filesystem;
@@ -243,6 +244,83 @@ void test_rate_limit() {
     check(later.status == sha::auth::LoginStatus::Ok, "window expiry unlocks the IP");
 }
 
+void test_step_up() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.points = {{"password", 2}, {"totp", 5}, {"recovery", 3}};
+    config.sites.front().methods = {"password", "totp", "recovery"};
+    config.server.data_dir = fixture.root.string();
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const sha::config::Site& site = service.config().sites.front();
+    const std::int64_t now = 1'700'000'000'000;
+    const auto ctx = context("10.0.0.11");
+
+    const auto login = service.login_password(site, "alice", "alice-secret", ctx, now);
+    check(login.status == sha::auth::LoginStatus::Ok, "password login");
+    const auto password_only =
+        service.authorize(site, login.session_id, "/admin", ctx, now + 1);
+    check(password_only.status == sha::auth::AuthzStatus::Allow,
+          "password score meets the admin threshold");
+    check(password_only.session.score == 2, "password adds its points");
+
+    // Enrollment needs the password again.
+    const auto wrong_password =
+        service.begin_totp_enrollment(site, login.session_id, "nope", ctx, now);
+    check(wrong_password.status == sha::auth::EnrollResult::Status::InvalidPassword,
+          "enrollment re-verifies the password");
+
+    const auto begin =
+        service.begin_totp_enrollment(site, login.session_id, "alice-secret", ctx, now);
+    check(begin.status == sha::auth::EnrollResult::Status::Ok, "enrollment starts");
+    check(begin.enrollment.uri.rfind("otpauth://totp/blog:Alice?", 0) == 0,
+          "enrollment URI", begin.enrollment.uri);
+
+    const std::string secret = sha::otp::base32_decode(begin.enrollment.secret_base32);
+    const std::int64_t step = sha::otp::step_at(now);
+    const auto confirm = service.confirm_totp_enrollment(
+        site, login.session_id, sha::otp::code_at(secret, step, 6), ctx, now);
+    check(confirm.status == sha::auth::StepUpResult::Status::Ok, "enrollment confirms");
+    check(confirm.score == 7, "totp points are added", std::to_string(confirm.score));
+
+    const auto after_totp =
+        service.authorize(site, login.session_id, "/admin", ctx, now + 2);
+    check(after_totp.status == sha::auth::AuthzStatus::Allow, "stepped-up session is allowed");
+    check(after_totp.session.score == 7, "session score is persisted");
+
+    // A TOTP code can only be used once.
+    const std::string next_code = sha::otp::code_at(secret, step + 1, 6);
+    const auto totp = service.step_up_totp(site, login.session_id, next_code, ctx, now + 3);
+    check(totp.status == sha::auth::StepUpResult::Status::Ok, "totp step-up succeeds");
+    check(totp.score == 7, "repeating a factor does not change the score");
+    const auto replay = service.step_up_totp(site, login.session_id, next_code, ctx, now + 4);
+    check(replay.status == sha::auth::StepUpResult::Status::Replayed,
+          "replayed totp code is refused");
+
+    // Recovery codes.
+    const auto wrong_codes =
+        service.regenerate_recovery_codes(site, login.session_id, "nope", ctx, now);
+    check(wrong_codes.status == sha::auth::RecoveryResult::Status::InvalidPassword,
+          "recovery generation re-verifies the password");
+    const auto codes =
+        service.regenerate_recovery_codes(site, login.session_id, "alice-secret", ctx, now);
+    check(codes.status == sha::auth::RecoveryResult::Status::Ok, "recovery codes generated");
+    check(codes.codes.size() == 10, "ten recovery codes");
+
+    const auto recovery =
+        service.step_up_recovery(site, login.session_id, codes.codes.front(), ctx, now + 5);
+    check(recovery.status == sha::auth::StepUpResult::Status::Ok, "recovery code accepted");
+    check(recovery.score == 10, "recovery points are added", std::to_string(recovery.score));
+    const auto reuse = service.step_up_recovery(site, login.session_id, codes.codes.front(),
+                                                ctx, now + 6);
+    check(reuse.status == sha::auth::StepUpResult::Status::Invalid,
+          "a recovery code cannot be reused");
+
+    const auto disabled = service.step_up_totp(site, "no-such-session", "123456", ctx, now);
+    check(disabled.status == sha::auth::StepUpResult::Status::NoSession,
+          "step-up requires a session");
+}
+
 void test_host_and_cookie() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -267,6 +345,7 @@ int main() {
     test_acls();
     test_rate_limit();
     test_host_and_cookie();
+    test_step_up();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

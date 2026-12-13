@@ -2,6 +2,7 @@
 #include "auth.hpp"
 
 #include "crypto.hpp"
+#include "store_users.hpp"
 #include "time_util.hpp"
 
 #include <algorithm>
@@ -35,11 +36,32 @@ std::string replace_all(std::string value, std::string_view needle, std::string_
     return value;
 }
 
-std::string factors_json(const config::Site& site, std::int64_t now) {
-    if (site.mode != config::SiteMode::Mixed) {
-        return {};
+std::vector<std::string> split_factors(std::string_view factors) {
+    std::vector<std::string> result;
+    std::size_t start = 0;
+    while (start <= factors.size()) {
+        const std::size_t comma = factors.find(',', start);
+        const std::size_t end = comma == std::string_view::npos ? factors.size() : comma;
+        if (end > start) {
+            result.emplace_back(factors.substr(start, end - start));
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
     }
-    return std::string(R"({"password":)") + std::to_string(now) + "}";
+    return result;
+}
+
+std::string join_factors(const std::vector<std::string>& factors) {
+    std::string out;
+    for (const std::string& factor : factors) {
+        if (!out.empty()) {
+            out.push_back(',');
+        }
+        out += factor;
+    }
+    return out;
 }
 
 }  // namespace
@@ -192,8 +214,9 @@ LoginResult Service::login_password(const config::Site& site,
     new_session.ns = site.ns;
     new_session.site = site.id;
     new_session.mode = std::string(config::to_string(site.mode));
-    new_session.score = site.mode == config::SiteMode::Basic ? 0 : password_points();
-    new_session.factors = factors_json(site, now);
+    const bool counts = site.mode == config::SiteMode::Mixed;
+    new_session.score = counts ? password_points() : 0;
+    new_session.factors = counts ? std::string("password") : std::string();
     new_session.ip = context.ip;
     new_session.user_agent = context.user_agent;
     new_session.remember = context.remember;
@@ -345,6 +368,307 @@ AuthzResult Service::authorize_basic(const config::Site& site,
         return result;
     }
     result.status = AuthzStatus::Allow;
+    return result;
+}
+
+bool Service::method_enabled(const config::Site& site, std::string_view method) {
+    return std::find(site.methods.begin(), site.methods.end(), method) != site.methods.end();
+}
+
+int Service::points_for(std::string_view factor) const {
+    const auto it = config_.points.find(std::string(factor));
+    return it == config_.points.end() ? 0 : it->second;
+}
+
+int Service::score_for(std::string_view factors) const {
+    int score = 0;
+    for (const std::string& factor : split_factors(factors)) {
+        score += points_for(factor);
+    }
+    return score;
+}
+
+mfa::Manager* Service::mfa_for(const config::Site& site) {
+    if (site.mode != config::SiteMode::Mixed) {
+        return nullptr;
+    }
+    auto* sql = dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
+    if (sql == nullptr) {
+        return nullptr;
+    }
+
+    std::lock_guard lock(mfa_mutex_);
+    const auto existing = mfa_.find(site.ns);
+    if (existing != mfa_.end()) {
+        return existing->second.get();
+    }
+    auto manager =
+        std::make_unique<mfa::Manager>(*sql, config_.server.data_dir + "/totp.key");
+    mfa::Manager* raw = manager.get();
+    mfa_.emplace(site.ns, std::move(manager));
+    return raw;
+}
+
+int Service::add_factor(const config::Site& /*site*/,
+                        std::string_view session_id,
+                        std::string_view factor,
+                        const store::SessionRecord& record) {
+    std::vector<std::string> factors = split_factors(record.factors);
+    if (std::find(factors.begin(), factors.end(), factor) == factors.end()) {
+        factors.emplace_back(factor);
+    }
+    const std::string joined = join_factors(factors);
+    const int score = score_for(joined);
+    if (system_->update_session_factors(session_id, score, joined)) {
+        sessions_->invalidate(session_id);
+    }
+    return score;
+}
+
+bool Service::load_session_user(const config::Site& site,
+                               std::string_view session_id,
+                               std::int64_t now,
+                               store::SessionRecord* record,
+                               users::User* user) {
+    if (session_id.empty() ||
+        sessions_->validate(session_id, now, record) != session::Status::Valid ||
+        record->ns != site.ns) {
+        return false;
+    }
+    const auto found = source_for(site.ns).find(record->user_id);
+    if (!found.has_value() || found->disabled) {
+        return false;
+    }
+    *user = *found;
+    return true;
+}
+
+bool Service::verify_user_password(const config::Site& site,
+                                   const users::User& user,
+                                   std::string_view password,
+                                   const RequestContext& context,
+                                   std::int64_t now) {
+    const std::string key = "verify|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        return false;
+    }
+    if (crypto::verify_password(password, user.password_hash) != crypto::PasswordCheck::Match) {
+        limiter_.record_failure(key, now);
+        audit(site, &user, user.username, "reverify", "failure", context, "bad password", now);
+        return false;
+    }
+    limiter_.reset(key);
+    return true;
+}
+
+StepUpResult Service::step_up_totp(const config::Site& site,
+                                   std::string_view session_id,
+                                   std::string_view code,
+                                   const RequestContext& context,
+                                   std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "totp")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "totp unavailable";
+        return result;
+    }
+
+    const std::string key = "mfa|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = StepUpResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    switch (manager->verify_totp(record.user_id, code, now)) {
+        case mfa::TotpStatus::Ok:
+            break;
+        case mfa::TotpStatus::Replayed:
+            limiter_.record_failure(key, now);
+            audit(site, &user, user.username, "step_up", "failure", context, "totp replay", now);
+            result.status = StepUpResult::Status::Replayed;
+            result.detail = "code already used";
+            return result;
+        case mfa::TotpStatus::NotEnrolled:
+            result.status = StepUpResult::Status::NotConfigured;
+            result.detail = "totp not enrolled";
+            return result;
+        case mfa::TotpStatus::Invalid:
+            limiter_.record_failure(key, now);
+            audit(site, &user, user.username, "step_up", "failure", context, "bad totp", now);
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "wrong code";
+            return result;
+    }
+
+    limiter_.reset(key);
+    result.score = add_factor(site, session_id, "totp", record);
+    result.user_id = user.username_lower;
+    result.status = StepUpResult::Status::Ok;
+    audit(site, &user, user.username, "step_up", "success", context, "totp", now);
+    return result;
+}
+
+StepUpResult Service::step_up_recovery(const config::Site& site,
+                                       std::string_view session_id,
+                                       std::string_view code,
+                                       const RequestContext& context,
+                                       std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "recovery")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "recovery codes unavailable";
+        return result;
+    }
+
+    const std::string key = "mfa|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = StepUpResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    if (!manager->consume_recovery_code(record.user_id, code, now)) {
+        limiter_.record_failure(key, now);
+        audit(site, &user, user.username, "step_up", "failure", context, "bad recovery code",
+              now);
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = "wrong code";
+        return result;
+    }
+
+    limiter_.reset(key);
+    result.score = add_factor(site, session_id, "recovery", record);
+    result.user_id = user.username_lower;
+    result.status = StepUpResult::Status::Ok;
+    audit(site, &user, user.username, "step_up", "success", context, "recovery", now);
+    return result;
+}
+
+EnrollResult Service::begin_totp_enrollment(const config::Site& site,
+                                            std::string_view session_id,
+                                            std::string_view password,
+                                            const RequestContext& context,
+                                            std::int64_t now) {
+    EnrollResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = EnrollResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "totp")) {
+        result.status = EnrollResult::Status::NotConfigured;
+        result.detail = "totp unavailable";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        result.status = EnrollResult::Status::InvalidPassword;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    try {
+        result.enrollment = manager->begin_totp(user, site.id, now);
+    } catch (const std::exception& error) {
+        result.status = EnrollResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    result.status = EnrollResult::Status::Ok;
+    audit(site, &user, user.username, "mfa_enroll", "pending", context, "totp", now);
+    return result;
+}
+
+StepUpResult Service::confirm_totp_enrollment(const config::Site& site,
+                                              std::string_view session_id,
+                                              std::string_view code,
+                                              const RequestContext& context,
+                                              std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "totp")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "totp unavailable";
+        return result;
+    }
+
+    if (!manager->confirm_totp(record.user_id, code, now)) {
+        audit(site, &user, user.username, "mfa_enroll", "failure", context, "bad code", now);
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = "wrong code";
+        return result;
+    }
+
+    result.score = add_factor(site, session_id, "totp", record);
+    result.user_id = user.username_lower;
+    result.status = StepUpResult::Status::Ok;
+    audit(site, &user, user.username, "mfa_enroll", "success", context, "totp", now);
+    return result;
+}
+
+RecoveryResult Service::regenerate_recovery_codes(const config::Site& site,
+                                                  std::string_view session_id,
+                                                  std::string_view password,
+                                                  const RequestContext& context,
+                                                  std::int64_t now) {
+    RecoveryResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = RecoveryResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    mfa::Manager* manager = mfa_for(site);
+    if (manager == nullptr || !method_enabled(site, "recovery")) {
+        result.status = RecoveryResult::Status::NotConfigured;
+        result.detail = "recovery codes unavailable";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        result.status = RecoveryResult::Status::InvalidPassword;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    try {
+        result.codes = manager->regenerate_recovery_codes(record.user_id, now);
+    } catch (const std::exception& error) {
+        result.status = RecoveryResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    result.status = RecoveryResult::Status::Ok;
+    audit(site, &user, user.username, "mfa_recovery", "success", context, "codes regenerated",
+          now);
     return result;
 }
 

@@ -44,6 +44,7 @@ add_library(sha_core STATIC
     src/crypto.cpp
     src/db_mysql.cpp
     src/db_sqlite.cpp
+    src/mfa.cpp
     src/otp.cpp
     src/policy.cpp
     src/rate_limit.cpp
@@ -143,4 +144,10 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_secret_box_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME secret_box COMMAND sha_secret_box_test)
+
+    add_executable(sha_mfa_test tests/mfa_test.cpp)
+    target_link_libraries(sha_mfa_test PRIVATE sha_core)
+    target_compile_options(sha_mfa_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME mfa COMMAND sha_mfa_test)
 endif()

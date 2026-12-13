@@ -16,6 +16,33 @@
 
 namespace sha::store {
 
+// TOTP enrollment. `secret_enc` is sealed by sha::secret_box; the plaintext
+// secret never touches the database.
+struct TotpRecord {
+    std::string user_id;
+    std::string secret_enc;
+    int digits = 6;
+    int period = 30;
+    std::optional<std::int64_t> confirmed_at;
+    std::optional<std::int64_t> last_step;
+};
+
+// A registered WebAuthn credential. `credential_id` and `public_key` are
+// base64url encoded.
+struct WebAuthnCredential {
+    std::string id;
+    std::string user_id;
+    std::string rp_id;
+    std::string credential_id;
+    std::string public_key;
+    std::int64_t sign_count = 0;
+    std::string transports;
+    std::string aaguid;
+    std::string label;
+    std::int64_t created_at = 0;
+    std::int64_t last_used_at = 0;
+};
+
 // Current user-database schema version. Bumped together with migrations.
 inline constexpr std::int64_t kUserSchemaVersion = 1;
 
@@ -28,6 +55,7 @@ class SqlUserStore final : public users::UserSource {
     SqlUserStore(std::unique_ptr<db::Database> database, std::string namespace_name);
 
     std::optional<users::User> find(std::string_view username_lower) const override;
+    std::optional<users::User> find_by_id(std::string_view id) const;
     std::vector<users::User> list() const override;
 
     std::size_t count() const;
@@ -50,6 +78,34 @@ class SqlUserStore final : public users::UserSource {
     bool set_disabled(std::string_view username_lower, bool disabled, std::int64_t now);
     bool set_groups(std::string_view username_lower,
                     const std::vector<std::string>& groups);
+
+    // TOTP. Upsert keeps an existing confirmation when the secret changed, so
+    // re-enrolling requires an explicit confirm_totp().
+    std::optional<TotpRecord> find_totp(std::string_view user_id) const;
+    void upsert_totp(const TotpRecord& record);
+    void confirm_totp(std::string_view user_id, std::int64_t confirmed_at);
+    void set_totp_last_step(std::string_view user_id, std::int64_t last_step);
+    void delete_totp(std::string_view user_id);
+
+    // Recovery codes. Hashes are SHA-256 hex; the plaintext codes are only
+    // returned to the caller once.
+    void replace_recovery_codes(std::string_view user_id,
+                                const std::vector<std::string>& code_hashes,
+                                std::int64_t now);
+    bool consume_recovery_code(std::string_view user_id,
+                               std::string_view code_hash,
+                               std::int64_t now);
+    std::size_t count_unused_recovery_codes(std::string_view user_id) const;
+    void delete_recovery_codes(std::string_view user_id);
+
+    // WebAuthn credentials. With an empty rp_id every credential of the user
+    // is listed.
+    std::vector<WebAuthnCredential> list_webauthn(std::string_view user_id,
+                                                 std::string_view rp_id) const;
+    void insert_webauthn(const WebAuthnCredential& credential);
+    void update_webauthn(std::string_view id, std::int64_t sign_count,
+                         std::int64_t last_used_at, std::string_view label);
+    void delete_webauthn(std::string_view id);
 
    private:
     users::User read_user(db::Statement& statement) const;

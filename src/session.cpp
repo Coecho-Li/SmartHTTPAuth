@@ -120,6 +120,11 @@ bool Manager::revoke(std::string_view id) {
     return revoked;
 }
 
+void Manager::invalidate(std::string_view id) {
+    std::lock_guard lock(mutex_);
+    drop(id);
+}
+
 std::size_t Manager::revoke_user(std::string_view user_id, std::string_view keep_id) {
     const std::size_t revoked = store_->revoke_user_sessions(user_id, keep_id);
 

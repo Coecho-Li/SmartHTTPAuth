@@ -263,6 +263,148 @@ std::string login_page(const std::string& site_id, const std::string& rd, const 
     return html;
 }
 
+std::string url_encode(std::string_view value) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(value.size() * 3);
+    for (const unsigned char c : value) {
+        const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                                (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+                                c == '~' || c == '/';
+        if (unreserved) {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[c >> 4]);
+            out.push_back(kHex[c & 0x0f]);
+        }
+    }
+    return out;
+}
+
+// Everything the MFA page can show. The caller fills it from the service; the
+// page itself stays free of policy decisions.
+struct MfaPageState {
+    std::string site_id;
+    std::string rd;
+    std::string csrf;
+    std::string error;
+    std::string notice;
+    bool totp_enabled = false;
+    bool totp_enrolled = false;
+    bool recovery_enabled = false;
+    std::size_t recovery_left = 0;
+    std::string pending_secret;
+    std::string pending_uri;
+    std::vector<std::string> new_codes;
+};
+
+std::string mfa_page(const MfaPageState& state) {
+    std::string html;
+    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+    html += "<title>二次验证 - " + html_escape(state.site_id) + "</title><style>";
+    html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
+            "main{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
+            "rgba(0,0,0,.08);width:min(92vw,26rem)}h1{font-size:1.25rem;margin:0 0 1rem}"
+            "h2{font-size:.95rem;margin:1.5rem 0 .5rem}label{display:block;font-size:.85rem;"
+            "color:#444;margin:.75rem 0 .25rem}"
+            "input[type=text],input[type=password]{width:100%;padding:.6rem;border:1px solid "
+            "#ccd;border-radius:6px;box-sizing:border-box;font-size:1rem}"
+            "button{margin-top:1rem;width:100%;padding:.65rem;border:0;border-radius:6px;"
+            "background:#14181d;color:#fff;font-size:1rem;cursor:pointer}"
+            ".error{background:#fdecec;color:#a11;padding:.6rem;border-radius:6px;font-size:.85rem}"
+            ".notice{background:#e9f7ee;color:#14532d;padding:.6rem;border-radius:6px;"
+            "font-size:.85rem}.secret{font-family:ui-monospace,monospace;background:#f3f4f6;"
+            "padding:.6rem;border-radius:6px;word-break:break-all;font-size:.9rem}"
+            ".codes{font-family:ui-monospace,monospace;display:grid;grid-template-columns:1fr 1fr;"
+            "gap:.25rem 1rem;background:#f3f4f6;padding:.75rem;border-radius:6px}"
+            ".hint{font-size:.8rem;color:#666}.footer{margin-top:1.25rem;font-size:.85rem}";
+    html += "</style></head><body><main>";
+    html += "<h1>" + html_escape(state.site_id) + " · 二次验证</h1>";
+    if (!state.error.empty()) {
+        html += "<div class=\"error\">" + html_escape(state.error) + "</div>";
+    }
+    if (!state.notice.empty()) {
+        html += "<div class=\"notice\">" + html_escape(state.notice) + "</div>";
+    }
+
+    const std::string hidden = "<input type=\"hidden\" name=\"rd\" value=\"" +
+                               html_escape(state.rd) + "\"><input type=\"hidden\" name=\"csrf\" value=\"" +
+                               html_escape(state.csrf) + "\">";
+
+    if (state.totp_enabled && state.totp_enrolled) {
+        html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"totp\">"
+                "<h2>验证器验证码</h2>"
+                "<label for=\"totp\">6 位验证码</label>"
+                "<input id=\"totp\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
+                "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" required "
+                "autofocus>"
+                "<button type=\"submit\">验证</button></form>";
+    }
+
+    if (state.totp_enabled && !state.totp_enrolled && state.pending_secret.empty()) {
+        html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"enroll_totp\">"
+                "<h2>绑定验证器</h2><p class=\"hint\">输入密码以开始绑定。</p>"
+                "<label for=\"enroll-password\">密码</label>"
+                "<input id=\"enroll-password\" name=\"password\" type=\"password\" "
+                "autocomplete=\"current-password\" required>"
+                "<button type=\"submit\">开始绑定</button></form>";
+    }
+
+    if (!state.pending_secret.empty()) {
+        html += "<h2>把密钥加入验证器</h2>";
+        html += "<p class=\"hint\">手动输入密钥：</p><div class=\"secret\">" +
+                html_escape(state.pending_secret) + "</div>";
+        html += "<p class=\"hint\">或使用链接：</p><div class=\"secret\">" +
+                html_escape(state.pending_uri) + "</div>";
+        html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"confirm_totp\">"
+                "<label for=\"confirm\">验证器显示的 6 位验证码</label>"
+                "<input id=\"confirm\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
+                "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" required "
+                "autofocus>"
+                "<button type=\"submit\">确认绑定</button></form>";
+    }
+
+    if (state.recovery_enabled && state.recovery_left > 0) {
+        html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"recovery\">"
+                "<h2>使用恢复码</h2><p class=\"hint\">剩余 " +
+                std::to_string(state.recovery_left) + " 个。</p>"
+                "<label for=\"recovery\">恢复码</label>"
+                "<input id=\"recovery\" name=\"code\" type=\"text\" "
+                "autocomplete=\"off\" required>"
+                "<button type=\"submit\">验证</button></form>";
+    }
+
+    if (state.recovery_enabled && state.recovery_left == 0 && state.new_codes.empty()) {
+        html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"new_recovery\">"
+                "<h2>生成恢复码</h2><p class=\"hint\">输入密码以生成 10 个一次性恢复码。</p>"
+                "<label for=\"recovery-password\">密码</label>"
+                "<input id=\"recovery-password\" name=\"password\" type=\"password\" "
+                "autocomplete=\"current-password\" required>"
+                "<button type=\"submit\">生成</button></form>";
+    }
+
+    if (!state.new_codes.empty()) {
+        html += "<h2>新的恢复码</h2><p class=\"hint\">请立即保存，每码只能用一次。</p>";
+        html += "<div class=\"codes\">";
+        for (const std::string& code : state.new_codes) {
+            html += "<span>" + html_escape(code) + "</span>";
+        }
+        html += "</div>";
+    }
+
+    html += "<div class=\"footer\"><a href=\"/auth/logout\">退出登录</a></div>";
+    html += "</main></body></html>";
+    return html;
+}
+
 std::string display_site_id(const config::Site& site) { return site.id; }
 
 struct RequestInfo {
@@ -390,6 +532,20 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             return make_response(http::status::method_not_allowed, version, "method not allowed",
                                  "text/plain; charset=utf-8");
         }
+        if (info.path == "/auth/mfa") {
+            if (site == nullptr || site->mode != config::SiteMode::Mixed) {
+                return make_response(http::status::not_found, version, "unknown site",
+                                     "text/plain; charset=utf-8");
+            }
+            if (request.method() == http::verb::get) {
+                return show_mfa(*site, request, info.query, context, version);
+            }
+            if (request.method() == http::verb::post) {
+                return submit_mfa(*site, request, context, version);
+            }
+            return make_response(http::status::method_not_allowed, version, "method not allowed",
+                                 "text/plain; charset=utf-8");
+        }
         if (info.path == "/auth/logout") {
             return logout(site, request, info.query, version);
         }
@@ -474,6 +630,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status == auth::AuthzStatus::Allow) {
                 return redirect_response(rd, version);
             }
+            // A password-only session that is below the target threshold needs
+            // another factor, not the login form again.
+            if (result.status == auth::AuthzStatus::LoginRequired &&
+                !result.session.id.empty() && service_.mfa_for(site) != nullptr) {
+                return redirect_response("/auth/mfa?rd=" + url_encode(rd), version);
+            }
         }
 
         const std::string csrf = crypto::random_token(16);
@@ -527,7 +689,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                             service_.config().session.remember)
                             .count());
                 }
-                auto response = redirect_response(rd, version);
+                // The password alone may not reach the target threshold. In
+                // that case the user continues on the MFA page.
+                const auto authz =
+                    service_.authorize(site, result.session_id, rd, context, now_ms());
+                const bool step_up_needed = authz.status == auth::AuthzStatus::LoginRequired &&
+                                            !authz.session.id.empty() &&
+                                            service_.mfa_for(site) != nullptr;
+                auto response = redirect_response(
+                    step_up_needed ? "/auth/mfa?rd=" + url_encode(rd) : rd, version);
                 response.insert(http::field::set_cookie,
                                 cookie_header(service_.cookie_name(site), result.session_id, "/",
                                               lifetime, secure, true));
@@ -557,6 +727,203 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
         return make_response(http::status::internal_server_error, version, "internal error",
                              "text/plain; charset=utf-8");
+    }
+
+    static std::string step_up_error(auth::StepUpResult::Status status) {
+        using Status = auth::StepUpResult::Status;
+        switch (status) {
+            case Status::Invalid:
+                return "验证码不正确";
+            case Status::Replayed:
+                return "验证码已被使用，请等待下一个验证码";
+            case Status::RateLimited:
+                return "尝试次数过多，请稍后再试";
+            case Status::NotConfigured:
+                return "该站点未启用此验证方式";
+            case Status::NoSession:
+            case Status::Internal:
+                break;
+        }
+        return "服务器内部错误";
+    }
+
+    void fill_mfa_state(const config::Site& site, std::string_view user_id,
+                        MfaPageState* state) {
+        state->totp_enabled = auth::Service::method_enabled(site, "totp");
+        state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
+        mfa::Manager* manager = service_.mfa_for(site);
+        if (manager == nullptr) {
+            return;
+        }
+        state->totp_enrolled = manager->totp_enrolled(user_id);
+        state->recovery_left = manager->recovery_codes_left(user_id);
+    }
+
+    http::response<http::string_body> render_mfa(const MfaPageState& state, unsigned version,
+                                                 bool secure) {
+        auto response = make_response(http::status::ok, version, mfa_page(state),
+                                      "text/html; charset=utf-8");
+        response.set(http::field::set_cookie,
+                     cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
+        response.set("Content-Security-Policy",
+                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        response.set("X-Frame-Options", "DENY");
+        response.set("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    http::response<http::string_body> show_mfa(
+        const config::Site& site, const http::request<http::string_body>& request,
+        std::string_view query, const auth::RequestContext& context, unsigned version) {
+        const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
+        const std::string cookie = session_cookie(site, request);
+
+        const std::string csrf_cookie =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_csrf")
+                .value_or(std::string{});
+        const std::string csrf = csrf_cookie.empty() ? crypto::random_token(16) : csrf_cookie;
+        const bool secure = request_is_secure(request);
+
+        if (cookie.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        const auto now = now_ms();
+        const auto authz = service_.authorize(site, cookie, rd, context, now);
+        if (authz.status == auth::AuthzStatus::Allow) {
+            return redirect_response(rd, version);
+        }
+        if (authz.status == auth::AuthzStatus::Forbidden ||
+            authz.status == auth::AuthzStatus::BadRequest) {
+            return make_response(authz.status == auth::AuthzStatus::Forbidden
+                                     ? http::status::forbidden
+                                     : http::status::bad_request,
+                                 version, "forbidden", "text/plain; charset=utf-8");
+        }
+        if (authz.session.id.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        MfaPageState state;
+        state.site_id = display_site_id(site);
+        state.rd = rd;
+        state.csrf = csrf;
+        fill_mfa_state(site, authz.session.user_id, &state);
+        return render_mfa(state, version, secure);
+    }
+
+    http::response<http::string_body> submit_mfa(
+        const config::Site& site, const http::request<http::string_body>& request,
+        const auth::RequestContext& base_context, unsigned version) {
+        const Form form = parse_form(request.body());
+        const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
+        const std::string csrf_cookie =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_csrf")
+                .value_or(std::string{});
+        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
+        if (csrf_cookie.empty() || !crypto::constant_time_equal(csrf_cookie, csrf_field)) {
+            return make_response(http::status::forbidden, version, "csrf validation failed",
+                                 "text/plain; charset=utf-8");
+        }
+
+        const std::string cookie = session_cookie(site, request);
+        if (cookie.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        const std::string action = form_field(form, "action").value_or(std::string{});
+        const std::string code = form_field(form, "code").value_or(std::string{});
+        const std::string password = form_field(form, "password").value_or(std::string{});
+        const bool secure = request_is_secure(request);
+
+        const auto now = now_ms();
+        const auto authz = service_.authorize(site, cookie, rd, base_context, now);
+        if (authz.session.id.empty()) {
+            return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+        }
+
+        MfaPageState state;
+        state.site_id = display_site_id(site);
+        state.rd = rd;
+        state.csrf = csrf_cookie;
+        fill_mfa_state(site, authz.session.user_id, &state);
+
+        // Returns true when the target path is satisfied now; the caller then
+        // redirects instead of rendering the page again.
+        const auto reaches_target = [&]() {
+            return service_.authorize(site, cookie, rd, base_context, now_ms()).status ==
+                   auth::AuthzStatus::Allow;
+        };
+
+        if (action == "totp") {
+            const auto result = service_.step_up_totp(site, cookie, code, base_context, now);
+            if (result.status != auth::StepUpResult::Status::Ok) {
+                state.error = step_up_error(result.status);
+            } else if (reaches_target()) {
+                return redirect_response(rd, version);
+            } else {
+                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+            }
+        } else if (action == "recovery") {
+            const auto result = service_.step_up_recovery(site, cookie, code, base_context, now);
+            if (result.status != auth::StepUpResult::Status::Ok) {
+                state.error = step_up_error(result.status);
+            } else if (reaches_target()) {
+                return redirect_response(rd, version);
+            } else {
+                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+            }
+        } else if (action == "enroll_totp") {
+            const auto result =
+                service_.begin_totp_enrollment(site, cookie, password, base_context, now);
+            if (result.status == auth::EnrollResult::Status::Ok) {
+                state.pending_secret = result.enrollment.secret_base32;
+                state.pending_uri = result.enrollment.uri;
+            } else {
+                state.error = result.status == auth::EnrollResult::Status::InvalidPassword
+                                  ? "密码错误"
+                              : result.status == auth::EnrollResult::Status::RateLimited
+                                  ? "尝试次数过多，请稍后再试"
+                                  : "无法开始绑定";
+            }
+        } else if (action == "confirm_totp") {
+            const auto result = service_.confirm_totp_enrollment(site, cookie, code,
+                                                                 base_context, now);
+            if (result.status != auth::StepUpResult::Status::Ok) {
+                state.error = step_up_error(result.status);
+            } else {
+                fill_mfa_state(site, authz.session.user_id, &state);
+                if (reaches_target()) {
+                    return redirect_response(rd, version);
+                }
+                state.notice = "验证器绑定成功。";
+            }
+        } else if (action == "new_recovery") {
+            const auto result =
+                service_.regenerate_recovery_codes(site, cookie, password, base_context, now);
+            if (result.status == auth::RecoveryResult::Status::Ok) {
+                state.new_codes = result.codes;
+                state.recovery_left = result.codes.size();
+                state.notice = "已生成新的恢复码，旧的恢复码全部失效。";
+            } else {
+                state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
+                                  ? "密码错误"
+                              : result.status == auth::RecoveryResult::Status::RateLimited
+                                  ? "尝试次数过多，请稍后再试"
+                                  : "无法生成恢复码";
+            }
+        } else {
+            state.error = "未知操作";
+        }
+
+        if (action == "totp" || action == "recovery") {
+            fill_mfa_state(site, authz.session.user_id, &state);
+        }
+        return render_mfa(state, version, secure);
     }
 
     http::response<http::string_body> check(const config::Site& site,

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "config.hpp"
+#include "mfa.hpp"
 #include "rate_limit.hpp"
 #include "session.hpp"
 #include "store_system.hpp"
@@ -46,6 +47,38 @@ enum class AuthzStatus {
     Forbidden,      // ACL or policy denial
     RateLimited,    // too many failed credential attempts
     BadRequest,     // malformed path
+};
+
+// Outcome of a second-factor submission during login or step-up.
+struct StepUpResult {
+    enum class Status {
+        Ok,
+        NoSession,      // no valid session for this site
+        NotConfigured,  // site or namespace has no MFA
+        Invalid,        // wrong code
+        Replayed,       // TOTP code already used
+        RateLimited,
+        Internal,
+    };
+    Status status = Status::Internal;
+    int score = 0;
+    std::string user_id;
+    std::string detail;
+};
+
+// Enrollment results. The secret/codes are shown to the user exactly once.
+struct EnrollResult {
+    enum class Status { Ok, NoSession, NotConfigured, InvalidPassword, RateLimited, Internal };
+    Status status = Status::Internal;
+    mfa::Enrollment enrollment;
+    std::string detail;
+};
+
+struct RecoveryResult {
+    enum class Status { Ok, NoSession, NotConfigured, InvalidPassword, RateLimited, Internal };
+    Status status = Status::Internal;
+    std::vector<std::string> codes;
+    std::string detail;
 };
 
 struct AuthzResult {
@@ -90,6 +123,50 @@ class Service {
                                 const RequestContext& context,
                                 std::int64_t now);
 
+    // True when the site lists `method` in its methods.
+    static bool method_enabled(const config::Site& site, std::string_view method);
+
+    // Second-factor manager for the site, or nullptr when the site has no
+    // usable MFA (not mixed, or the namespace is not SQL).
+    mfa::Manager* mfa_for(const config::Site& site);
+
+    // Verifies a TOTP code for the session user and adds the factor to the
+    // session. The client must already hold a valid session (password proved).
+    StepUpResult step_up_totp(const config::Site& site,
+                              std::string_view session_id,
+                              std::string_view code,
+                              const RequestContext& context,
+                              std::int64_t now);
+
+    // Consumes a recovery code the same way.
+    StepUpResult step_up_recovery(const config::Site& site,
+                                  std::string_view session_id,
+                                  std::string_view code,
+                                  const RequestContext& context,
+                                  std::int64_t now);
+
+    // Starts TOTP enrollment for the session user. The password is required
+    // again so a stolen session cannot silently add a new factor.
+    EnrollResult begin_totp_enrollment(const config::Site& site,
+                                       std::string_view session_id,
+                                       std::string_view password,
+                                       const RequestContext& context,
+                                       std::int64_t now);
+
+    // Verifies the first code of the pending enrollment and adds the factor.
+    StepUpResult confirm_totp_enrollment(const config::Site& site,
+                                         std::string_view session_id,
+                                         std::string_view code,
+                                         const RequestContext& context,
+                                         std::int64_t now);
+
+    // Replaces the recovery codes and returns the new plaintext codes.
+    RecoveryResult regenerate_recovery_codes(const config::Site& site,
+                                             std::string_view session_id,
+                                             std::string_view password,
+                                             const RequestContext& context,
+                                             std::int64_t now);
+
     bool logout(std::string_view session_id);
 
     // Cookie shared by every site that uses the same sso_group/namespace.
@@ -116,12 +193,37 @@ class Service {
                std::int64_t now);
 
     int password_points() const;
+    int points_for(std::string_view factor) const;
+    int score_for(std::string_view factors) const;
+
+    // Adds a factor to the session, recomputes the score from the configured
+    // points and returns the new score.
+    // Loads the session and its user for a factor operation. Returns the
+    // session record and user when both are valid.
+    bool load_session_user(const config::Site& site,
+                           std::string_view session_id,
+                           std::int64_t now,
+                           store::SessionRecord* record,
+                           users::User* user);
+
+    bool verify_user_password(const config::Site& site,
+                              const users::User& user,
+                              std::string_view password,
+                              const RequestContext& context,
+                              std::int64_t now);
+
+    int add_factor(const config::Site& site,
+                   std::string_view session_id,
+                   std::string_view factor,
+                   const store::SessionRecord& record);
 
     config::Config config_;
     std::shared_ptr<store::SystemStore> system_;
     std::unique_ptr<session::Manager> sessions_;
     std::map<std::string, std::unique_ptr<users::UserSource>> sources_;
     RateLimiter limiter_;
+    std::mutex mfa_mutex_;
+    std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
 };
 
 // Lowercases a Host header and strips the port.

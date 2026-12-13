@@ -199,6 +199,18 @@ bool SystemStore::touch_session(std::string_view id, std::int64_t last_seen) {
     return database_->changes() > 0;
 }
 
+bool SystemStore::update_session_factors(std::string_view id, int score,
+                                         std::string_view factors) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "UPDATE sessions SET score = ?, factors = ? WHERE id = ? AND revoked = 0");
+    statement->bind(1, static_cast<std::int64_t>(score));
+    statement->bind(2, factors);
+    statement->bind(3, id);
+    statement->step();
+    return database_->changes() > 0;
+}
+
 bool SystemStore::revoke_session(std::string_view id) {
     std::lock_guard lock(mutex_);
     auto statement = database_->prepare("UPDATE sessions SET revoked = 1 WHERE id = ?");
