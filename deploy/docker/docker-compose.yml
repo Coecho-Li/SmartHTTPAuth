@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Run `docker compose up --build` from deploy/docker after copying the example
+# configuration into ./config. The Unix socket volume is shared with the nginx
+# container; only the loopback admin port is published.
+services:
+  smart-http-auth:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./config:/etc/smart-http-auth:ro
+      - sha-data:/var/lib/smart-http-auth
+      - ./run:/run/smart-http-auth
+    environment:
+      # Secrets referenced by config.toml via client_secret_env / password_env.
+      SMARTHTTPAUTH_SMTP_PASSWORD: ${SMARTHTTPAUTH_SMTP_PASSWORD:-}
+      SMARTHTTPAUTH_OAUTH_CLIENT_SECRET: ${SMARTHTTPAUTH_OAUTH_CLIENT_SECRET:-}
+    ports:
+      - "127.0.0.1:9091:9091"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  sha-data:

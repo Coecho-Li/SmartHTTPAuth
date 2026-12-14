@@ -28,13 +28,15 @@ devices, TOTP unbinding), and ticket mode (HMAC-SHA256 ticket cookies with
 sliding renewal, exported `policy/<site>.json` snapshots and the nginx njs
 helper in `contrib/njs/smart-http-auth.js`), and `external_oauth` sites
 (authorization-code flow with mandatory PKCE S256, provider claim mapping and a
-CEL-subset `match` expression). PostgreSQL user and system stores share the same
+CEL-subset `match` expression), WebAuthn passkeys (registration with a password
+re-check, sign-counter checks and a stateless sealed challenge), OAuth accounts
+as a second factor inside mixed sites, and Prometheus metrics on the loopback
+admin console. PostgreSQL user and system stores share the same
 schema handling as SQLite and MySQL (`schema=` DSN option, parameter binding
 only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
-sessions, users, audit and a validated raw-config editor. Not yet implemented:
-WebAuthn, OAuth as a factor inside mixed sites, the full CEL language, and
-metrics.
+sessions, users, audit, metrics and a validated raw-config editor. Remaining:
+the full CEL language and the exact njs compatibility range.
 
 ## Documentation
 
@@ -45,6 +47,7 @@ Chinese documents are the primary source; English translations live under
 - [Architecture](dev-docs/architecture.md) ([English](docs/en/architecture.md))
 - [Decisions](dev-docs/decisions.md) ([English](docs/en/decisions.md))
 - [Build and test rules](dev-docs/build-and-test.md) ([English](docs/en/build-and-test.md))
+- [Deployment](deploy/README.md) ([English](deploy/README.en.md))
 
 ## Building
 
