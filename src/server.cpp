@@ -385,7 +385,8 @@ std::string webauthn_script(bool create, std::string_view nonce) {
 }
 
 std::string login_page(const std::string& site_id, const std::string& rd, const std::string& csrf,
-                       const std::string& error, bool remember_allowed) {
+                       const std::string& error, bool remember_allowed,
+                       bool reset_available = false) {
     std::string html;
     html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
@@ -419,7 +420,38 @@ std::string login_page(const std::string& site_id, const std::string& rd, const 
         html += "<label class=\"remember\"><input type=\"checkbox\" name=\"remember\" "
                 "value=\"1\">记住我（30 天）</label>";
     }
-    html += "<button type=\"submit\">登录</button></form></body></html>";
+    html += "<button type=\"submit\">登录</button>";
+    if (reset_available) {
+        html += "<p class=\"remember\"><a href=\"/auth/forgot\">忘记密码？</a></p>";
+    }
+    html += "</form></body></html>";
+    return html;
+}
+
+// Minimal standalone page for the password-reset flow. The login page cannot
+// be reused because these forms have no `rd` and no session.
+std::string simple_auth_page(const std::string& title, const std::string& body) {
+    std::string html;
+    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+    html += "<title>" + html_escape(title) + "</title><style>";
+    html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
+            "form{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
+            "rgba(0,0,0,.08);width:min(92vw,22rem)}h1{font-size:1.25rem;margin:0 0 1.25rem}"
+            "label{display:block;font-size:.85rem;color:#444;margin:.75rem 0 .25rem}"
+            "input{width:100%;padding:.6rem;border:1px solid #ccd;border-radius:6px;"
+            "box-sizing:border-box;font-size:1rem}"
+            "button{margin-top:1.25rem;width:100%;padding:.65rem;border:0;border-radius:6px;"
+            "background:#14181d;color:#fff;font-size:1rem;cursor:pointer}"
+            ".error{background:#fdecec;color:#a11;padding:.6rem;border-radius:6px;font-size:.85rem;"
+            "margin-bottom:.5rem}.ok{background:#eaf7ee;color:#12652f;padding:.6rem;"
+            "border-radius:6px;font-size:.85rem;margin-bottom:.5rem}"
+            "p{font-size:.9rem;color:#444;line-height:1.5}";
+    html += "</style></head><body><form method=\"post\">";
+    html += "<h1>" + html_escape(title) + "</h1>";
+    html += body;
+    html += "</form></body></html>";
     return html;
 }
 
@@ -1022,6 +1054,45 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
             return finish_external_login(info.query, context, version, request);
         }
+        if (info.path == "/auth/forgot") {
+            if (site == nullptr || site->mode != config::SiteMode::Mixed) {
+                return make_response(http::status::not_found, version, "unknown site",
+                                     "text/plain; charset=utf-8");
+            }
+            if (request.method() == http::verb::get) {
+                return show_forgot(*site, version, request);
+            }
+            if (request.method() == http::verb::post) {
+                return submit_forgot(*site, request, context, version);
+            }
+            return make_response(http::status::method_not_allowed, version, "method not allowed",
+                                 "text/plain; charset=utf-8");
+        }
+        if (info.path == "/auth/reset") {
+            // The link may be followed on any host that serves the site, and
+            // the mailed URL names the site explicitly.
+            const config::Site* reset_site = site;
+            if (const auto id = form_or_query(info.query, "site"); id.has_value()) {
+                const config::Site* named = service_->config().find_site(*id);
+                if (named == nullptr) {
+                    return make_response(http::status::not_found, version, "unknown site",
+                                         "text/plain; charset=utf-8");
+                }
+                reset_site = named;
+            }
+            if (reset_site == nullptr || reset_site->mode != config::SiteMode::Mixed) {
+                return make_response(http::status::not_found, version, "unknown site",
+                                     "text/plain; charset=utf-8");
+            }
+            if (request.method() == http::verb::get) {
+                return show_reset(*reset_site, info.query, version, request);
+            }
+            if (request.method() == http::verb::post) {
+                return submit_reset(*reset_site, request, info.query, context, version);
+            }
+            return make_response(http::status::method_not_allowed, version, "method not allowed",
+                                 "text/plain; charset=utf-8");
+        }
         if (info.path == "/auth/login") {
             if (site == nullptr || site->mode == config::SiteMode::Basic) {
                 return make_response(http::status::not_found, version, "unknown site",
@@ -1177,7 +1248,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const bool secure = request_is_secure(request);
         auto response = make_response(http::status::ok, version,
                                       login_page(display_site_id(site), rd, csrf, "",
-                                                 site.mode != config::SiteMode::Basic),
+                                                 site.mode != config::SiteMode::Basic,
+                                                 service_->config().smtp.has_value()),
                                       "text/html; charset=utf-8");
         response.set(http::field::set_cookie,
                      cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
@@ -1186,6 +1258,187 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
         return response;
+    }
+
+    bool csrf_valid(const http::request<http::string_body>& request, const Form& form) const {
+        const auto& header = request[http::field::cookie];
+        const std::string csrf_cookie =
+            cookie_value(std::string_view(header.data(), header.size()), "sha_csrf")
+                .value_or(std::string{});
+        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
+        return !csrf_cookie.empty() && crypto::constant_time_equal(csrf_cookie, csrf_field);
+    }
+
+    // Shared response for the password-reset pages: fresh CSRF cookie, no
+    // inline script and no framing.
+    http::response<http::string_body> auth_page_response(std::string html, unsigned version,
+                                                         bool secure, bool set_csrf,
+                                                         std::string_view csrf = {}) {
+        auto response = make_response(http::status::ok, version, std::move(html),
+                                      "text/html; charset=utf-8");
+        if (set_csrf) {
+            response.set(http::field::set_cookie,
+                         cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
+        }
+        response.set("Content-Security-Policy",
+                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        response.set("X-Frame-Options", "DENY");
+        response.set("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    http::response<http::string_body> show_forgot(const config::Site& site, unsigned version,
+                                                  const http::request<http::string_body>& request) {
+        const std::string csrf = crypto::random_token(16);
+        std::string body;
+        body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
+        body += "<p>输入用户名或已验证的邮箱，我们会发送一次性重置链接。</p>";
+        body += "<p>Enter your username or verified e-mail address and we will send a one-time "
+                "reset link.</p>";
+        body += "<label for=\"identifier\">用户名或邮箱 / Username or e-mail</label>";
+        body += "<input id=\"identifier\" name=\"identifier\" type=\"text\" required autofocus>";
+        body += "<button type=\"submit\">发送重置链接 / Send link</button>";
+        return auth_page_response(
+            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+            request_is_secure(request), true, csrf);
+    }
+
+    http::response<http::string_body> submit_forgot(
+        const config::Site& site, const http::request<http::string_body>& request,
+        const auth::RequestContext& context, unsigned version) {
+        const Form form = parse_form(request.body());
+        if (!csrf_valid(request, form)) {
+            return make_response(http::status::forbidden, version, "csrf validation failed",
+                                 "text/plain; charset=utf-8");
+        }
+        const std::string identifier = form_field(form, "identifier").value_or(std::string{});
+        const auto result =
+            service_->request_password_reset(site, identifier, context, now_ms());
+
+        std::string message;
+        std::string css_class;
+        switch (result.status) {
+            case auth::PasswordResetRequestResult::Status::Ok:
+                css_class = "ok";
+                message = "如果该账号存在，重置邮件已经发送。请查收邮箱。 / "
+                          "If the account exists, a reset link has been sent.";
+                break;
+            case auth::PasswordResetRequestResult::Status::RateLimited:
+                css_class = "error";
+                message = "请求过于频繁，请稍后再试。 / Too many requests, try again later.";
+                break;
+            case auth::PasswordResetRequestResult::Status::NotConfigured:
+                css_class = "error";
+                message = "本站未启用邮件重置。 / E-mail reset is not available on this site.";
+                break;
+            case auth::PasswordResetRequestResult::Status::Internal:
+                css_class = "error";
+                message = "邮件发送失败，请稍后再试。 / Could not send the message, try again.";
+                break;
+        }
+
+        const std::string csrf = crypto::random_token(16);
+        std::string body;
+        body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
+        body += "<div class=\"" + css_class + "\">" + html_escape(message) + "</div>";
+        body += "<label for=\"identifier\">用户名或邮箱 / Username or e-mail</label>";
+        body += "<input id=\"identifier\" name=\"identifier\" type=\"text\">";
+        body += "<button type=\"submit\">再次发送 / Send again</button>";
+        return auth_page_response(
+            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+            request_is_secure(request), true, csrf);
+    }
+
+    http::response<http::string_body> show_reset(const config::Site& site, std::string_view query,
+                                                 unsigned version,
+                                                 const http::request<http::string_body>& request) {
+        const std::string token = form_or_query(query, "token").value_or(std::string{});
+        const std::string csrf = crypto::random_token(16);
+        if (token.empty()) {
+            std::string body;
+            body += "<div class=\"error\">链接无效或已过期。 / This link is invalid or has "
+                    "expired.</div><p>请重新申请重置链接。 / Request a new link.</p>";
+            return auth_page_response(
+                simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+                request_is_secure(request), false);
+        }
+        std::string body;
+        body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
+        body += "<input type=\"hidden\" name=\"token\" value=\"" + html_escape(token) + "\">";
+        body += "<label for=\"password\">新密码 / New password</label>";
+        body += "<input id=\"password\" name=\"password\" type=\"password\" "
+                "autocomplete=\"new-password\" required autofocus>";
+        body += "<label for=\"confirm\">确认密码 / Confirm password</label>";
+        body += "<input id=\"confirm\" name=\"confirm\" type=\"password\" "
+                "autocomplete=\"new-password\" required>";
+        body += "<button type=\"submit\">更新密码 / Update password</button>";
+        return auth_page_response(
+            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+            request_is_secure(request), true, csrf);
+    }
+
+    http::response<http::string_body> submit_reset(
+        const config::Site& site, const http::request<http::string_body>& request,
+        std::string_view query, const auth::RequestContext& context, unsigned version) {
+        const Form form = parse_form(request.body());
+        if (!csrf_valid(request, form)) {
+            return make_response(http::status::forbidden, version, "csrf validation failed",
+                                 "text/plain; charset=utf-8");
+        }
+        const std::string token =
+            form_field(form, "token").value_or(form_or_query(query, "token").value_or(""));
+        const std::string password = form_field(form, "password").value_or(std::string{});
+        const std::string confirm = form_field(form, "confirm").value_or(std::string{});
+
+        std::string message;
+        std::string css_class;
+        bool success = false;
+        if (password != confirm) {
+            css_class = "error";
+            message = "两次输入的密码不一致。 / The passwords do not match.";
+        } else {
+            const auto result =
+                service_->reset_password(site, token, password, context, now_ms());
+            switch (result.status) {
+                case auth::PasswordResetResult::Status::Ok:
+                    css_class = "ok";
+                    success = true;
+                    message = "密码已更新，其他登录会话已失效。请返回站点重新登录。 / "
+                              "Password updated and other sessions were revoked. Please sign in "
+                              "again.";
+                    break;
+                case auth::PasswordResetResult::Status::TooShort:
+                    css_class = "error";
+                    message = "密码太短。 / The password is too short.";
+                    break;
+                case auth::PasswordResetResult::Status::InvalidToken:
+                case auth::PasswordResetResult::Status::Internal:
+                    css_class = "error";
+                    message = "链接无效或已过期。 / This link is invalid or has expired.";
+                    break;
+            }
+        }
+
+        std::string body;
+        body += "<div class=\"" + css_class + "\">" + html_escape(message) + "</div>";
+        if (!success) {
+            const std::string csrf = crypto::random_token(16);
+            body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
+            body += "<input type=\"hidden\" name=\"token\" value=\"" + html_escape(token) + "\">";
+            body += "<label for=\"password\">新密码 / New password</label>";
+            body += "<input id=\"password\" name=\"password\" type=\"password\" "
+                    "autocomplete=\"new-password\">";
+            body += "<label for=\"confirm\">确认密码 / Confirm password</label>";
+            body += "<input id=\"confirm\" name=\"confirm\" type=\"password\" "
+                    "autocomplete=\"new-password\">";
+            body += "<button type=\"submit\">更新密码 / Update password</button>";
+            return auth_page_response(
+                simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+                request_is_secure(request), true, csrf);
+        }
+        return auth_page_response(
+            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
+            request_is_secure(request), false);
     }
 
     http::response<http::string_body> submit_login(const config::Site& site,

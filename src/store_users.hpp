@@ -37,6 +37,16 @@ struct EmailOtpRecord {
     std::int64_t created_at = 0;
 };
 
+// One pending password-reset link per user. `token_hash` is the SHA-256 hex
+// digest of the random token, so the link in the mailbox cannot be recovered
+// from a database dump.
+struct ResetTokenRecord {
+    std::string token_hash;
+    std::string user_id;
+    std::int64_t expires_at = 0;
+    std::int64_t created_at = 0;
+};
+
 // A registered WebAuthn credential. `credential_id` and `public_key` are
 // base64url encoded.
 struct WebAuthnCredential {
@@ -78,6 +88,9 @@ class SqlUserStore final : public users::UserSource {
 
     std::optional<users::User> find(std::string_view username_lower) const override;
     std::optional<users::User> find_by_id(std::string_view id) const;
+    // Only verified addresses are considered, so an administrator-typed but
+    // unverified mailbox cannot be used to take over an account.
+    std::optional<users::User> find_by_email(std::string_view email) const;
     std::vector<users::User> list() const override;
 
     std::size_t count() const;
@@ -119,6 +132,16 @@ class SqlUserStore final : public users::UserSource {
     void upsert_email_otp(const EmailOtpRecord& record);
     void set_email_otp_attempts(std::string_view user_id, int attempts);
     void delete_email_otp(std::string_view user_id);
+
+    // Password reset links. insert_reset_token drops the user's previous
+    // tokens so only the newest link works; consume_reset_token marks the
+    // token used in the same statement, so a replayed link is refused even
+    // when two requests race.
+    std::optional<ResetTokenRecord> find_reset_token(std::string_view token_hash) const;
+    void insert_reset_token(const ResetTokenRecord& record);
+    std::optional<std::string> consume_reset_token(std::string_view token_hash,
+                                                   std::int64_t now);
+    void delete_reset_tokens(std::string_view user_id);
 
     // Recovery codes. Hashes are SHA-256 hex; the plaintext codes are only
     // returned to the caller once.

@@ -24,7 +24,8 @@ a password re-check, replay protection, recovery codes), e-mail one-time codes
 (`email_otp` over SMTP with a 60 second resend cooldown and five attempts) and a
 self-service
 account page (`/auth/manage`: password change with optional logout of other
-devices, TOTP unbinding), and ticket mode (HMAC-SHA256 ticket cookies with
+devices, TOTP unbinding), password reset by one-time e-mail link
+(`/auth/forgot`, `/auth/reset`), and ticket mode (HMAC-SHA256 ticket cookies with
 sliding renewal, exported `policy/<site>.json` snapshots and the nginx njs
 helper in `contrib/njs/smart-http-auth.js`), and `external_oauth` sites
 (authorization-code flow with mandatory PKCE S256, provider claim mapping and a

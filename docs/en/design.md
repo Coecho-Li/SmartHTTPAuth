@@ -238,6 +238,13 @@ match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
 
 - Logout: delete the session and clear the cookie; in ticket mode only the cookie is cleared, and the ticket remains valid in other browsers until it expires (see 8.4).
 - Recovery channels: admin console, CLI, recovery codes, email one-time reset link.
+- E-mail reset: `/auth/forgot` accepts a username or a verified address and answers the
+  same way whether or not the account exists. The link looks like
+  `/auth/reset?site=<site>&token=<random>`, is valid for ten minutes and works once.
+  Only the SHA-256 hash of the token is stored; a successful reset deletes every
+  session of the account and all other pending tokens.
+  It is available on `mixed` sites with `[smtp]` configured; the link base is
+  `server.public_url` when set, otherwise the site's first `hosts` entry.
 - Self-service account page `/auth/manage`: change password (with an optional "sign out other devices", unchecked by default), unbind TOTP,
   regenerate recovery codes. The page threshold follows the rule for that path (`manage_path`) in the site policy.
 - Disabling a user immediately deletes all of that user's sessions.
@@ -406,7 +413,7 @@ domain = ".example.com"
 - WebAuthn registration asks for the password again; the RP ID comes from the request Host and the origin from `X-Forwarded-Proto` plus Host. The challenge state is sealed in the `sha_webauthn` cookie (`Path=/auth`, 10 minutes), so hot reload and multiple instances need no shared state. Only ES256 / RS256 / EdDSA are accepted, and a sign-counter regression is rejected.
 - A mixed site's `oauth:<provider>` factor is bound from the management page; the callback adds the provider to the current session's score and never creates a new session. One external account can be bound to only one local user.
 - The threshold of the self-service management page is the threshold of its own path, configured by the operator (it may be set low to allow binding factors).
-- Email reset: one-time link, 10 minutes, single use.
+- E-mail reset: one-time link, 10 minutes, single use; see 5.4 for the flow.
 
 ## 10. ticket mode (zero subrequest)
 

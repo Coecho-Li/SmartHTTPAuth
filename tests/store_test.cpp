@@ -234,6 +234,44 @@ void test_mutations() {
     store->delete_email_otp("u1");
     check(!store->find_email_otp("u1").has_value(), "email otp deleted");
 
+    check(store->set_email("alice", "Alice@Example.com", true, 2500), "set_email updates");
+    const auto by_mail = store->find_by_email("alice@example.com");
+    check(by_mail.has_value() && by_mail->id == "u1", "verified mailbox finds the user");
+    check(!store->find_by_email("unknown@example.com").has_value(),
+          "unknown mailbox finds nothing");
+
+    sha::store::ResetTokenRecord reset;
+    reset.token_hash = "reset-one";
+    reset.user_id = "u1";
+    reset.expires_at = 30000;
+    reset.created_at = 10000;
+    store->insert_reset_token(reset);
+    const auto found = store->find_reset_token("reset-one");
+    check(found.has_value() && found->user_id == "u1" && found->expires_at == 30000,
+          "reset token roundtrip");
+
+    sha::store::ResetTokenRecord second = reset;
+    second.token_hash = "reset-two";
+    second.created_at = 11000;
+    store->insert_reset_token(second);
+    check(!store->find_reset_token("reset-one").has_value(),
+          "a newer reset link replaces the previous one");
+
+    check(!store->consume_reset_token("reset-two", 40000).has_value(),
+          "an expired reset link is refused");
+    check(!store->consume_reset_token("reset-missing", 12000).has_value(),
+          "an unknown reset link is refused");
+
+    sha::store::ResetTokenRecord third = reset;
+    third.token_hash = "reset-three";
+    third.created_at = 12000;
+    third.expires_at = 60000;
+    store->insert_reset_token(third);
+    check(store->consume_reset_token("reset-three", 13000) == std::optional<std::string>("u1"),
+          "a fresh reset link is redeemed");
+    check(!store->consume_reset_token("reset-three", 14000).has_value(),
+          "a redeemed reset link cannot be replayed");
+
     check(store->set_disabled("alice", true, 3000), "set_disabled updates");
     alice = store->find("alice");
     check(alice.has_value() && alice->disabled, "user is disabled");

@@ -1140,6 +1140,202 @@ PasswordChangeResult Service::change_password(const config::Site& site,
     return result;
 }
 
+namespace {
+
+// Absolute base URL for links in e-mail. Mixed sites rarely set public_url, so
+// fall back to the site's canonical host.
+std::string mail_base_url(const config::Config& config, const config::Site& site) {
+    std::string base = config.server.public_url;
+    if (base.empty() && !site.hosts.empty()) {
+        base = "https://" + site.hosts.front();
+    }
+    while (!base.empty() && base.back() == '/') {
+        base.pop_back();
+    }
+    return base;
+}
+
+constexpr std::chrono::minutes kResetTokenTtl{10};
+
+// Percent-encodes a query value. The reset token is base64url, but the site id
+// comes from a file name, so it still needs escaping.
+std::string query_escape(std::string_view value) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(value.size());
+    for (const unsigned char c : value) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[c >> 4]);
+            out.push_back(kHex[c & 0x0f]);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+PasswordResetRequestResult Service::request_password_reset(const config::Site& site,
+                                                           std::string_view identifier,
+                                                           const RequestContext& context,
+                                                           std::int64_t now) {
+    PasswordResetRequestResult result;
+    if (site.mode != config::SiteMode::Mixed) {
+        result.status = PasswordResetRequestResult::Status::NotConfigured;
+        result.detail = "password reset is only available on mixed sites";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !config_.smtp.has_value()) {
+        result.status = PasswordResetRequestResult::Status::NotConfigured;
+        result.detail = "no writable namespace or SMTP is not configured";
+        return result;
+    }
+    const std::string base = mail_base_url(config_, site);
+    if (base.empty()) {
+        result.status = PasswordResetRequestResult::Status::NotConfigured;
+        result.detail = "no public URL for the reset link";
+        return result;
+    }
+
+    // Both the account and the client address are limited, so one noisy user
+    // cannot bury another's mailbox and one host cannot spray addresses.
+    const std::string wanted = users::lowercase_ascii(identifier);
+    const std::string identity_key = "password_reset|" + site.id + "|" + wanted;
+    const std::string address_key = "password_reset_ip|" + site.id + "|" + context.ip;
+    if (limiter_->blocked(identity_key, now) || limiter_->blocked(address_key, now)) {
+        result.status = PasswordResetRequestResult::Status::RateLimited;
+        result.detail = "too many reset requests";
+        return result;
+    }
+    limiter_->record_failure(identity_key, now);
+    limiter_->record_failure(address_key, now);
+
+    if (wanted.empty()) {
+        // Nothing to look up, but answer exactly like a known account.
+        result.status = PasswordResetRequestResult::Status::Ok;
+        return result;
+    }
+
+    std::optional<users::User> user = store->find(wanted);
+    if (!user.has_value()) {
+        user = store->find_by_email(wanted);
+    }
+    if (!user.has_value() || user->disabled || user->email.empty()) {
+        // Unknown/ineligible accounts still look successful to the caller.
+        result.status = PasswordResetRequestResult::Status::Ok;
+        return result;
+    }
+
+    // A second request inside the limiter window can still replace the link;
+    // insert_reset_token drops the previous one so only the newest works.
+    try {
+        const std::string token = crypto::random_token(32);
+        store::ResetTokenRecord record;
+        record.token_hash = crypto::sha256_hex(token);
+        record.user_id = user->id;
+        record.created_at = now;
+        record.expires_at = now + std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      kResetTokenTtl)
+                                      .count();
+        store->insert_reset_token(record);
+
+        const std::string link = base + "/auth/reset?site=" + query_escape(site.id) +
+                                 "&token=" + query_escape(token);
+        smtp::Message message;
+        message.to = user->email;
+        message.subject = "重置密码 - " + site.id;
+        message.body = "请打开下面的链接重置密码，链接 10 分钟内有效且只能使用一次：\n" +
+                       link + "\n\n"
+                       "Open the link below to reset your password. It is valid for 10 minutes "
+                       "and can be used once:\n" + link + "\n\n" +
+                       "如果不是你本人操作，请忽略此邮件。\n"
+                       "If you did not request a reset, ignore this message.\n";
+        smtp::send(*config_.smtp, message);
+    } catch (const std::exception& error) {
+        // Leave no usable token behind when the mail never left the process.
+        store->delete_reset_tokens(user->id);
+        audit(site, &*user, user->username, "password_reset_request", "failure", context,
+              "smtp", now);
+        result.status = PasswordResetRequestResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+
+    audit(site, &*user, user->username, "password_reset_request", "success", context, "", now);
+    result.status = PasswordResetRequestResult::Status::Ok;
+    return result;
+}
+
+PasswordResetResult Service::reset_password(const config::Site& site,
+                                            std::string_view token,
+                                            std::string_view new_password,
+                                            const RequestContext& context,
+                                            std::int64_t now) {
+    PasswordResetResult result;
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr) {
+        result.status = PasswordResetResult::Status::Internal;
+        result.detail = "namespace is not writable";
+        return result;
+    }
+    if (token.empty() || new_password.empty()) {
+        result.status = PasswordResetResult::Status::InvalidToken;
+        result.detail = "missing token or password";
+        return result;
+    }
+
+    const auto ns = config_.namespaces.find(site.ns);
+    const int minimum = ns == config_.namespaces.end() ? 8 : ns->second.password_min_length;
+    if (static_cast<int>(new_password.size()) < minimum) {
+        result.status = PasswordResetResult::Status::TooShort;
+        result.detail = "password is too short";
+        return result;
+    }
+
+    std::optional<std::string> user_id;
+    try {
+        user_id = store->consume_reset_token(crypto::sha256_hex(token), now);
+    } catch (const std::exception& error) {
+        result.status = PasswordResetResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    if (!user_id.has_value()) {
+        result.status = PasswordResetResult::Status::InvalidToken;
+        result.detail = "the link is invalid, used or expired";
+        return result;
+    }
+    const auto user = store->find_by_id(*user_id);
+    if (!user.has_value() || user->disabled) {
+        result.status = PasswordResetResult::Status::InvalidToken;
+        result.detail = "the account is unavailable";
+        return result;
+    }
+
+    std::string hash;
+    try {
+        hash = crypto::hash_password(new_password);
+    } catch (const std::exception& error) {
+        result.status = PasswordResetResult::Status::Internal;
+        result.detail = error.what();
+        return result;
+    }
+    if (!store->set_password(user->username_lower, hash, now)) {
+        result.status = PasswordResetResult::Status::Internal;
+        result.detail = "user disappeared";
+        return result;
+    }
+    store->delete_reset_tokens(user->id);
+    // Session rows carry the lowercased login name.
+    result.revoked_sessions = sessions_->revoke_user(user->username_lower, "");
+    result.status = PasswordResetResult::Status::Ok;
+    audit(site, &*user, user->username, "password_reset", "success", context, "", now);
+    return result;
+}
+
 StepUpResult Service::unbind_totp(const config::Site& site,
                                   std::string_view session_id,
                                   std::string_view password,

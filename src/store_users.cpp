@@ -307,6 +307,28 @@ std::optional<users::User> SqlUserStore::find(std::string_view username_lower) c
     return user;
 }
 
+std::optional<users::User> SqlUserStore::find_by_email(std::string_view email) const {
+    if (email.empty()) {
+        return std::nullopt;
+    }
+    const std::string key = users::lowercase_ascii(email);
+
+    std::lock_guard lock(mutex_);
+    users::User user;
+    {
+        auto statement = database_->prepare(
+            "SELECT id, username, username_lower, password_hash, email, email_verified, disabled "
+            "FROM users WHERE LOWER(email) = ? AND email_verified = 1");
+        statement->bind(1, key);
+        if (!statement->step()) {
+            return std::nullopt;
+        }
+        user = read_user(*statement);
+    }
+    user.groups = read_groups(user.id);
+    return user;
+}
+
 std::vector<users::User> SqlUserStore::list() const {
     std::lock_guard lock(mutex_);
     std::vector<users::User> result;
@@ -599,6 +621,74 @@ void SqlUserStore::set_email_otp_attempts(std::string_view user_id, int attempts
 void SqlUserStore::delete_email_otp(std::string_view user_id) {
     std::lock_guard lock(mutex_);
     auto statement = database_->prepare("DELETE FROM email_otp WHERE user_id = ?");
+    statement->bind(1, user_id);
+    statement->step();
+}
+
+std::optional<ResetTokenRecord> SqlUserStore::find_reset_token(
+    std::string_view token_hash) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT token_hash, user_id, expires_at, created_at FROM reset_tokens "
+        "WHERE token_hash = ?");
+    statement->bind(1, token_hash);
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    ResetTokenRecord record;
+    record.token_hash = statement->column_text(0);
+    record.user_id = statement->column_text(1);
+    record.expires_at = statement->column_int(2);
+    record.created_at = statement->column_int(3);
+    return record;
+}
+
+void SqlUserStore::insert_reset_token(const ResetTokenRecord& record) {
+    std::lock_guard lock(mutex_);
+    // Only the newest link may work, and expired rows are of no use to anyone.
+    {
+        auto remove = database_->prepare(
+            "DELETE FROM reset_tokens WHERE user_id = ? OR expires_at <= ?");
+        remove->bind(1, record.user_id);
+        remove->bind(2, record.created_at);
+        remove->step();
+    }
+    auto insert = database_->prepare(
+        "INSERT INTO reset_tokens (token_hash, user_id, expires_at, created_at) "
+        "VALUES (?, ?, ?, ?)");
+    insert->bind(1, record.token_hash);
+    insert->bind(2, record.user_id);
+    insert->bind(3, record.expires_at);
+    insert->bind(4, record.created_at);
+    insert->step();
+}
+
+std::optional<std::string> SqlUserStore::consume_reset_token(std::string_view token_hash,
+                                                             std::int64_t now) {
+    std::lock_guard lock(mutex_);
+    auto select = database_->prepare(
+        "SELECT user_id FROM reset_tokens WHERE token_hash = ? AND used_at IS NULL "
+        "AND expires_at > ?");
+    select->bind(1, token_hash);
+    select->bind(2, now);
+    if (!select->step()) {
+        return std::nullopt;
+    }
+    const std::string user_id = select->column_text(0);
+    auto update = database_->prepare(
+        "UPDATE reset_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL");
+    update->bind(1, now);
+    update->bind(2, token_hash);
+    update->step();
+    if (database_->changes() == 0) {
+        return std::nullopt;
+    }
+    return user_id;
+}
+
+void SqlUserStore::delete_reset_tokens(std::string_view user_id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM reset_tokens WHERE user_id = ?");
     statement->bind(1, user_id);
     statement->step();
 }

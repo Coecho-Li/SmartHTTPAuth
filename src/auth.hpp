@@ -135,6 +135,23 @@ struct PasswordChangeResult {
     std::string detail;
 };
 
+// Password reset by e-mail link. The request always reports Ok when the site
+// can send mail, whether or not the account exists, so the form cannot be used
+// to enumerate users.
+struct PasswordResetRequestResult {
+    enum class Status { Ok, NotConfigured, RateLimited, Internal };
+    Status status = Status::Internal;
+    std::string detail;
+};
+
+struct PasswordResetResult {
+    enum class Status { Ok, InvalidToken, TooShort, Internal };
+    Status status = Status::Internal;
+    // Sessions revoked after the password changed.
+    std::size_t revoked_sessions = 0;
+    std::string detail;
+};
+
 // Begins an external_oauth login: builds the authorization URL and the
 // sealed cookie that carries the PKCE verifier and the return path.
 struct OAuthStartResult {
@@ -328,6 +345,23 @@ class Service {
                              std::string_view password,
                              const RequestContext& context,
                              std::int64_t now);
+
+    // Sends a one-time password-reset link to the account's verified e-mail
+    // address. `identifier` is a username or an address. The token lives in
+    // the user store, so the link also works when the sending instance is
+    // restarted or another instance serves the click.
+    PasswordResetRequestResult request_password_reset(const config::Site& site,
+                                                      std::string_view identifier,
+                                                      const RequestContext& context,
+                                                      std::int64_t now);
+
+    // Redeems a reset link. A token works once, for ten minutes, and every
+    // session of the account is revoked when the password changes.
+    PasswordResetResult reset_password(const config::Site& site,
+                                       std::string_view token,
+                                       std::string_view new_password,
+                                       const RequestContext& context,
+                                       std::int64_t now);
 
     // Path used for the self-service page threshold.
     static std::string manage_path(const config::Site& site);

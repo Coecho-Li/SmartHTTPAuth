@@ -238,6 +238,11 @@ match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
 
 - 登出：删除会话、清除 Cookie；ticket 模式下只清 Cookie，票据到期前在其它浏览器仍有效（见 8.4）。
 - 恢复渠道：管理端、CLI、恢复码、邮件一次性重置链接。
+- 邮件重置：`/auth/forgot` 接受用户名或已验证邮箱，无论账号是否存在都返回同样的提示；
+  链接形如 `/auth/reset?site=<站点>&token=<随机串>`，10 分钟内有效且只能用一次。
+  令牌只存 SHA-256 哈希，成功改密后删除该用户全部会话与其他未用令牌。
+  仅对 `mixed` 站点且配置了 `[smtp]` 时可用；链接基址优先用 `server.public_url`,
+  否则回退到站点的首个 `hosts` 项。
 - 自助账号页 `/auth/manage`：改密（可选“退出其他设备”，默认不勾）、解绑 TOTP、
   重新生成恢复码。页面阈值沿用站点策略里该路径（`manage_path`）的规则。
 - 禁用用户立即删除其全部会话。
@@ -406,7 +411,7 @@ domain = ".example.com"
 - WebAuthn 注册需再次输入密码；RP ID 取自请求 Host，origin 取自 `X-Forwarded-Proto` 与 Host；挑战状态封存在 `sha_webauthn` Cookie（`Path=/auth`，10 分钟），因此热重载与多实例无共享状态。仅接受 ES256 / RS256 / EdDSA，签名计数器回退会拒绝。
 - 混合站点的 `oauth:<provider>` 因子在管理页绑定；回调把该 provider 记入当前会话积分，不会新建会话。一个外部账号只能绑定一个本地用户。
 - 自服务管理页的阈值就是它自己路径的阈值，由运维配置（可以设低以便绑定因子）。
-- 邮件重置：一次性链接，10 分钟，单次使用。
+- 邮件重置：一次链接、10 分钟、单次使用，流程见 5.4。
 
 ## 10. ticket 模式（零子请求）
 

@@ -551,6 +551,58 @@ void test_password_change_and_unbind() {
           "the current session is kept");
 }
 
+void test_password_reset() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto login = service.login_password(fixture.site(), "alice", "alice-secret",
+                                              context("10.0.0.60"), now);
+    check(login.status == sha::auth::LoginStatus::Ok, "login before a reset");
+
+    const std::string token = "reset-token-one";
+    {
+        const auto store = sha::store::open_sqlite_user_store(
+            (fixture.root / "users.db").string(), "corp");
+        sha::store::ResetTokenRecord record;
+        record.token_hash = sha::crypto::sha256_hex(token);
+        record.user_id = "u-alice";
+        record.created_at = now;
+        record.expires_at = now + 600'000;
+        store->insert_reset_token(record);
+    }
+
+    using Status = sha::auth::PasswordResetResult::Status;
+    check(service.reset_password(fixture.site(), "wrong-token", "brand-new-secret",
+                                 context("10.0.0.61"), now)
+                  .status == Status::InvalidToken,
+          "an unknown token is refused");
+    check(service.reset_password(fixture.site(), token, "short", context("10.0.0.62"), now)
+                  .status == Status::TooShort,
+          "a short password is refused before the token is consumed");
+
+    const auto reset = service.reset_password(fixture.site(), token, "brand-new-secret",
+                                              context("10.0.0.63"), now + 1000);
+    check(reset.status == Status::Ok, "the reset link is redeemed", reset.detail);
+    check(reset.revoked_sessions >= 1, "existing sessions are revoked");
+    check(service.reset_password(fixture.site(), token, "another-secret",
+                                 context("10.0.0.64"), now + 2000)
+                  .status == Status::InvalidToken,
+          "a reset link works once");
+
+    const auto stale = service.login_password(fixture.site(), "alice", "alice-secret",
+                                              context("10.0.0.65"), now + 3000);
+    check(stale.status == sha::auth::LoginStatus::InvalidCredentials,
+          "the old password no longer works");
+    const auto fresh = service.login_password(fixture.site(), "alice", "brand-new-secret",
+                                              context("10.0.0.66"), now + 4000);
+    check(fresh.status == sha::auth::LoginStatus::Ok, "the new password works");
+    check(service.authorize(fixture.site(), login.session_id, "/", context("10.0.0.67"),
+                            now + 5000)
+                  .status == sha::auth::AuthzStatus::LoginRequired,
+          "the pre-reset session is invalidated");
+}
+
 void test_host_and_cookie() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -607,6 +659,7 @@ int main() {
     test_host_and_cookie();
     test_step_up();
     test_email_otp();
+    test_password_reset();
     test_password_change_and_unbind();
     test_audit_file();
 

@@ -616,6 +616,54 @@ void test_basic_mode() {
 
 }  // namespace
 
+void test_password_reset_pages() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
+
+    const Target target = parse_target(server.bound().front());
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    // The login form links to the reset request when SMTP is configured. This
+    // fixture has no SMTP, so the page itself must still be served but the
+    // request reports that reset is unavailable.
+    const auto page =
+        send(target, http::verb::get, "/auth/forgot", "", {{"Host", "blog.example"}});
+    check(page.result() == http::status::ok, "the reset request page is served");
+    check(page.body().find("name=\"csrf\"") != std::string::npos,
+          "the reset request form carries the csrf token");
+    const std::string csrf = set_cookie_value(page, "sha_csrf");
+    check(!csrf.empty(), "the reset request page sets a csrf cookie");
+
+    const auto no_csrf = send(target, http::verb::post, "/auth/forgot", "identifier=alice",
+                              {{"Host", "blog.example"}});
+    check(no_csrf.result() == http::status::forbidden,
+          "a reset request without csrf is refused");
+
+    const auto unavailable = send(target, http::verb::post, "/auth/forgot",
+                                  "identifier=alice&csrf=" + csrf,
+                                  {{"Host", "blog.example"}, {"Cookie", "sha_csrf=" + csrf}});
+    check(unavailable.result() == http::status::ok, "the reset request answers");
+    check(unavailable.body().find("未启用邮件重置") != std::string::npos,
+          "without SMTP the page says reset is unavailable", unavailable.body());
+
+    const auto missing = send(target, http::verb::get, "/auth/reset?site=blog", "",
+                              {{"Host", "blog.example"}});
+    check(missing.result() == http::status::ok, "the reset page is served");
+    check(missing.body().find("无效") != std::string::npos,
+          "a reset page without a token reports an invalid link");
+
+    const auto other_site = send(target, http::verb::get, "/auth/reset?site=nope&token=x", "",
+                                 {{"Host", "blog.example"}});
+    check(other_site.result() == http::status::not_found,
+          "an unknown site id is refused by the reset page");
+
+    server.stop();
+    worker.join();
+}
+
 int main() {
     test_login_flow();
     test_csrf_and_open_redirect();
@@ -623,6 +671,7 @@ int main() {
     test_mfa_flow();
     test_manage_page();
     test_ticket_mode();
+    test_password_reset_pages();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
