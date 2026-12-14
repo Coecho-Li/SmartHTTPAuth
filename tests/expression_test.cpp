@@ -73,7 +73,9 @@ void test_true_expressions() {
 
 void test_false_expressions() {
     for (const std::string expression : {
-             "role",
+             "false",
+             "0",
+             "\"\"",
              "email_verified == false",
              "groups.contains(\"banned\")",
              "unknown_claim == \"x\"",
