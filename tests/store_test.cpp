@@ -619,6 +619,8 @@ void test_postgres_store(const std::string& base_dsn) {
               "postgres revoke_user_sessions");
         const auto revoked = system->find_session("s1");
         check(revoked.has_value() && revoked->revoked, "postgres session revoked");
+        check(system->count_sessions() == 0,
+              "postgres revoked sessions are not counted as active");
         check(system->delete_expired_sessions(100000) == 2,
               "postgres expired sessions deleted");
         check(system->count_sessions() == 0, "postgres system store is empty again");
@@ -657,6 +659,35 @@ void test_system_rate_limits() {
     check(!limiter.blocked("k", 2'004), "reset clears the window");
 }
 
+void test_system_session_count() {
+    Fixture fixture;
+    const auto store =
+        sha::store::open_sqlite_system_store((fixture.root / "system.db").string());
+
+    sha::store::SessionRecord record;
+    record.id = "s1";
+    record.user_id = "u1";
+    record.ns = "corp";
+    record.site = "portal";
+    record.mode = "mixed";
+    record.auth_time = 1000;
+    record.created_at = 1000;
+    record.last_seen = 1000;
+    record.absolute_exp = 90000;
+    store->insert_session(record);
+
+    record.id = "s2";
+    store->insert_session(record);
+    check(store->count_sessions() == 2, "both sessions are counted");
+
+    check(store->revoke_session("s1"), "one session is revoked");
+    check(store->count_sessions() == 1, "revoked sessions are not counted as active");
+    check(store->list_sessions(10).size() == 1, "revoked sessions are not listed");
+
+    check(store->delete_expired_sessions(100000) == 2, "expired sessions are swept");
+    check(store->count_sessions() == 0, "no active sessions remain");
+}
+
 int main() {
     test_empty_store();
     test_users_and_groups();
@@ -665,6 +696,7 @@ int main() {
     test_newer_schema_rejected();
     test_database_error_reporting();
     test_mutations();
+    test_system_session_count();
     test_system_rate_limits();
 
     if (const char* dsn = std::getenv("SHA_TEST_MYSQL_DSN"); dsn != nullptr && *dsn != '\0') {

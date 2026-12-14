@@ -108,7 +108,7 @@ std::string render(std::size_t active_sessions) {
     out << "# HELP smart_http_auth_uptime_seconds Process uptime.\n";
     out << "# TYPE smart_http_auth_uptime_seconds gauge\n";
     out << "smart_http_auth_uptime_seconds " << uptime << '\n';
-    out << "# HELP smart_http_auth_sessions_active Sessions currently stored.\n";
+    out << "# HELP smart_http_auth_sessions_active Active (non-revoked) sessions.\n";
     out << "# TYPE smart_http_auth_sessions_active gauge\n";
     out << "smart_http_auth_sessions_active " << active_sessions << '\n';
 

@@ -78,6 +78,8 @@ class SystemStore {
     std::size_t revoke_user_sessions(std::string_view user_id, std::string_view keep_id);
 
     std::size_t delete_expired_sessions(std::int64_t now);
+    // Active sessions only: revoked rows are kept for the expiry sweep but are
+    // not counted here.
     std::size_t count_sessions() const;
 
     // Admin console: most recently seen sessions first, including ones that

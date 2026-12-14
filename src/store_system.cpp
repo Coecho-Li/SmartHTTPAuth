@@ -284,7 +284,9 @@ std::size_t SystemStore::delete_expired_sessions(std::int64_t now) {
 
 std::size_t SystemStore::count_sessions() const {
     std::lock_guard lock(mutex_);
-    auto statement = database_->prepare("SELECT COUNT(*) FROM sessions");
+    // Count what the dashboard and metrics call active sessions. Revoked rows
+    // stay until the expiry sweep, but they no longer authenticate anyone.
+    auto statement = database_->prepare("SELECT COUNT(*) FROM sessions WHERE revoked = 0");
     if (!statement->step()) {
         return 0;
     }

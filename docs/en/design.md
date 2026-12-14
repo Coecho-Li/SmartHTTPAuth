@@ -466,7 +466,7 @@ freshness = "24h"    # factor freshness cap; step up again after it expires
 
 - Defaults to `127.0.0.1:9091`, no authentication.
 - Features: user CRUD, password/TOTP reset, session viewing/kicking, OAuth bindings, audit viewing, raw configuration editing.
-- Pages: overview (sites/session count/reload), sessions (list/kick), users (add/delete/change password/disable/enable/reset TOTP),
+- Pages: overview (sites/active session count/reload), sessions (list/kick), users (add/delete/change password/disable/enable/reset TOTP),
   audit (last 200 entries), configuration (list the main configuration and `sites.d/*.toml`, raw editing).
 - Configuration editing: raw TOML → load and validate the whole set in a sandbox directory (including duplicate checks across sibling site files) → atomic write (preserving permissions) →
   hot reload; a failed validation writes nothing, and if the reload fails the old configuration keeps running with the error reported on the page. Only the main configuration and `sites.d/*.toml` may be edited.

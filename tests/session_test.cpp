@@ -196,6 +196,7 @@ void test_cache_and_external_revocation() {
           "cache still answers inside the freshness window");
     check(manager.validate(id, now + 120'000, nullptr) == sha::session::Status::Revoked,
           "cache notices the revocation after the freshness window");
+    check(fixture.store->count_sessions() == 0, "revoked sessions are not counted as active");
 
     manager.set_cache_capacity(2);
     manager.issue(new_session("bob"), now);

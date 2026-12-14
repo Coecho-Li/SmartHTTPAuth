@@ -620,7 +620,7 @@ std::string Server::Impl::dashboard() {
     body += "<tr><th>站点目录</th><td>" + escape(config.sites_dir) + "</td></tr>";
     body += "<tr><th>数据目录</th><td>" + escape(config.server.data_dir) + "</td></tr>";
     body += "<tr><th>认证监听</th><td>" + escape(config.server.listen) + "</td></tr>";
-    body += "<tr><th>会话数</th><td>" +
+    body += "<tr><th>活跃会话数</th><td>" +
             std::to_string(service->system().count_sessions()) + "</td></tr>";
     body += "</table>";
 

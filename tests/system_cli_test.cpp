@@ -112,7 +112,7 @@ void test_session_commands() {
         const auto system = sha::store::open_sqlite_system_store(fixture.system_db());
         const auto row = system->find_session("sid-1");
         check(row.has_value() && row->revoked, "the session is marked revoked");
-        check(system->count_sessions() == 1, "the revoked row is kept for the expiry sweep");
+        check(system->count_sessions() == 0, "revoked sessions are not counted as active");
     }
 
     revoke.session_id = "missing";
