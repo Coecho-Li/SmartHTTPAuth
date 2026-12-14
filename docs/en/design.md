@@ -394,6 +394,8 @@ domain = ".example.com"
 | Password | Argon2id |
 
 - Initial binding happens during login step-up, or is pre-provisioned by the admin console/CLI.
+- WebAuthn registration asks for the password again; the RP ID comes from the request Host and the origin from `X-Forwarded-Proto` plus Host. The challenge state is sealed in the `sha_webauthn` cookie (`Path=/auth`, 10 minutes), so hot reload and multiple instances need no shared state. Only ES256 / RS256 / EdDSA are accepted, and a sign-counter regression is rejected.
+- A mixed site's `oauth:<provider>` factor is bound from the management page; the callback adds the provider to the current session's score and never creates a new session. One external account can be bound to only one local user.
 - The threshold of the self-service management page is the threshold of its own path, configured by the operator (it may be set low to allow binding factors).
 - Email reset: one-time link, 10 minutes, single use.
 
@@ -543,8 +545,6 @@ allow_auto_link = false
 
 ## 17. TODO / to be confirmed
 
-- The WebAuthn factor is not implemented yet.
-- The OAuth factor inside `mixed` sites (`oauth:corp`) is not implemented yet.
 - `match` supports only a CEL subset; the full CEL language is not implemented.
 - Metrics and multi-instance HA are not implemented.
 - The njs version compatibility range still needs confirmation.

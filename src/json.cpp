@@ -351,6 +351,9 @@ Value::Value(bool value) : type_(Type::Bool), bool_(value) {}
 Value::Value(double value) : type_(Type::Number), number_(value) {}
 Value::Value(std::string value) : type_(Type::String), string_(std::move(value)) {}
 Value::Value(std::string_view value) : type_(Type::String), string_(value) {}
+// Without this overload, a string literal would bind to Value(bool) through the
+// standard pointer-to-bool conversion and silently become `true`.
+Value::Value(const char* value) : type_(Type::String), string_(value == nullptr ? "" : value) {}
 
 Value Value::array() {
     Value value;

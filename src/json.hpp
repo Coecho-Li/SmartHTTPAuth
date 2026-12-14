@@ -29,6 +29,7 @@ class Value {
     explicit Value(double value);
     explicit Value(std::string value);
     explicit Value(std::string_view value);
+    explicit Value(const char* value);
 
     static Value array();
     static Value object();

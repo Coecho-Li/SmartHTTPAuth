@@ -101,6 +101,8 @@ void test_cbor() {
 }
 
 void test_options() {
+    check(sha::json::Value("literal").is_string(),
+          "a C string literal becomes a JSON string, not a bool");
     sha::webauthn::RegistrationOptions registration;
     registration.challenge = sha::crypto::base64url_encode("challenge-bytes");
     registration.rp_id = "example.com";

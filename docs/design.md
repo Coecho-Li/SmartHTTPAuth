@@ -397,6 +397,8 @@ domain = ".example.com"
 | 密码 | Argon2id |
 
 - 初始绑定在登录 step-up 中完成，或由管理端/CLI 预置。
+- WebAuthn 注册需再次输入密码；RP ID 取自请求 Host，origin 取自 `X-Forwarded-Proto` 与 Host；挑战状态封存在 `sha_webauthn` Cookie（`Path=/auth`，10 分钟），因此热重载与多实例无共享状态。仅接受 ES256 / RS256 / EdDSA，签名计数器回退会拒绝。
+- 混合站点的 `oauth:<provider>` 因子在管理页绑定；回调把该 provider 记入当前会话积分，不会新建会话。一个外部账号只能绑定一个本地用户。
 - 自服务管理页的阈值就是它自己路径的阈值，由运维配置（可以设低以便绑定因子）。
 - 邮件重置：一次性链接，10 分钟，单次使用。
 
@@ -546,8 +548,6 @@ allow_auto_link = false
 
 ## 17. 待办/待确认
 
-- WebAuthn 因子尚未实现。
-- `mixed` 站点内的 OAuth 因子（`oauth:corp`）尚未实现。
 - `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
 - 指标与多实例 HA 未实现。
 - njs 版本兼容范围待确认。
