@@ -10,6 +10,7 @@
 #include "store_users.hpp"
 #include "ticket.hpp"
 #include "time_util.hpp"
+#include "webauthn.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -69,6 +70,25 @@ std::string join_factors(const std::vector<std::string>& factors) {
         out += factor;
     }
     return out;
+}
+
+std::string json_string(const json::Value& object, std::string_view name) {
+    const json::Value* value = object.find(name);
+    if (value == nullptr || !value->is_string()) {
+        throw std::runtime_error("missing " + std::string(name) + " in the WebAuthn state");
+    }
+    return std::string(value->as_string());
+}
+
+std::string credential_label(std::string_view label) {
+    std::string text(label);
+    if (text.empty()) {
+        text = "Passkey";
+    }
+    if (text.size() > 128) {
+        text.resize(128);
+    }
+    return text;
 }
 
 }  // namespace
@@ -465,10 +485,7 @@ int Service::score_for(std::string_view factors) const {
 }
 
 mfa::Manager* Service::mfa_for(const config::Site& site) {
-    if (site.mode != config::SiteMode::Mixed) {
-        return nullptr;
-    }
-    auto* sql = dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
+    store::SqlUserStore* sql = sql_store_for(site);
     if (sql == nullptr) {
         return nullptr;
     }
@@ -483,6 +500,13 @@ mfa::Manager* Service::mfa_for(const config::Site& site) {
     mfa::Manager* raw = manager.get();
     mfa_.emplace(site.ns, std::move(manager));
     return raw;
+}
+
+store::SqlUserStore* Service::sql_store_for(const config::Site& site) {
+    if (site.mode != config::SiteMode::Mixed) {
+        return nullptr;
+    }
+    return dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
 }
 
 int Service::add_factor(const config::Site& /*site*/,
@@ -988,6 +1012,443 @@ StepUpResult Service::unbind_totp(const config::Site& site,
     result.user_id = user.username_lower;
     result.status = StepUpResult::Status::Ok;
     audit(site, &user, user.username, "mfa_unbind", "success", context, "totp", now);
+    return result;
+}
+
+const std::string& Service::webauthn_key_locked() {
+    if (!webauthn_key_.has_value()) {
+        if (config_.server.data_dir.empty()) {
+            throw std::runtime_error("server.data_dir is required for WebAuthn");
+        }
+        webauthn_key_ = secret_box::load_or_create_key(
+            (std::filesystem::path(config_.server.data_dir) / "webauthn.key").string());
+    }
+    return *webauthn_key_;
+}
+
+bool Service::read_webauthn_state(std::string_view cookie, const config::Site& site,
+                                  std::string_view purpose, const users::User& user,
+                                  std::string_view session_id, std::int64_t now,
+                                  json::Value* state, std::string* detail) {
+    if (cookie.empty()) {
+        *detail = "no WebAuthn ceremony is in progress";
+        return false;
+    }
+    json::Value parsed;
+    try {
+        std::string plaintext;
+        {
+            std::lock_guard lock(webauthn_mutex_);
+            plaintext = secret_box::open(webauthn_key_locked(), cookie);
+        }
+        parsed = json::Value::parse(plaintext);
+    } catch (const std::exception&) {
+        *detail = "the WebAuthn state cookie is invalid";
+        return false;
+    }
+    if (!parsed.is_object()) {
+        *detail = "the WebAuthn state is not an object";
+        return false;
+    }
+    const json::Value* expires = parsed.find("exp");
+    if (expires == nullptr || !expires->is_number() ||
+        expires->as_number() < static_cast<double>(now)) {
+        *detail = "the WebAuthn challenge has expired";
+        return false;
+    }
+    try {
+        if (json_string(parsed, "site") != site.id ||
+            json_string(parsed, "purpose") != purpose ||
+            json_string(parsed, "uid") != user.id ||
+            !crypto::constant_time_equal(json_string(parsed, "sid"),
+                                         crypto::sha256_hex(session_id)) ||
+            json_string(parsed, "challenge").empty() ||
+            json_string(parsed, "rp_id").empty() ||
+            json_string(parsed, "origin").empty()) {
+            *detail = "the WebAuthn state does not belong to this ceremony";
+            return false;
+        }
+    } catch (const std::exception&) {
+        *detail = "the WebAuthn state is incomplete";
+        return false;
+    }
+    *state = std::move(parsed);
+    return true;
+}
+
+WebAuthnOptionsResult Service::begin_webauthn_registration(
+    const config::Site& site, std::string_view session_id, std::string_view password,
+    std::string_view label, std::string_view rp_id, std::string_view origin,
+    const RequestContext& context, std::int64_t now) {
+    WebAuthnOptionsResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = WebAuthnOptionsResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        result.status = WebAuthnOptionsResult::Status::NotConfigured;
+        result.detail = "webauthn unavailable";
+        return result;
+    }
+    if (rp_id.empty() || origin.empty()) {
+        result.status = WebAuthnOptionsResult::Status::Internal;
+        result.detail = "the relying party id or origin is missing";
+        return result;
+    }
+
+    const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
+    const std::string verify_key = "verify|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now) || limiter_.blocked(verify_key, now)) {
+        result.status = WebAuthnOptionsResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        limiter_.record_failure(key, now);
+        result.status = WebAuthnOptionsResult::Status::InvalidPassword;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    try {
+        const std::string challenge = crypto::random_token(32);
+        webauthn::RegistrationOptions options;
+        options.challenge = challenge;
+        options.rp_id = std::string(rp_id);
+        options.rp_name = site.id;
+        options.user_handle = webauthn::user_handle(user.id);
+        options.username = user.username;
+        options.display_name = user.username;
+        for (const store::WebAuthnCredential& credential :
+             store->list_webauthn(user.id, rp_id)) {
+            options.exclude.push_back({credential.credential_id, credential.transports});
+        }
+
+        json::Value state = json::Value::object();
+        state.set("site", json::Value(site.id));
+        state.set("purpose", json::Value("registration"));
+        state.set("challenge", json::Value(challenge));
+        state.set("rp_id", json::Value(std::string(rp_id)));
+        state.set("origin", json::Value(std::string(origin)));
+        state.set("uid", json::Value(user.id));
+        state.set("sid", json::Value(crypto::sha256_hex(session_id)));
+        state.set("label", json::Value(credential_label(label)));
+        state.set("exp", json::Value(static_cast<double>(now + 5 * 60 * 1000)));
+
+        {
+            std::lock_guard lock(webauthn_mutex_);
+            result.state_cookie = secret_box::seal(webauthn_key_locked(), state.dump());
+        }
+        result.options_json = webauthn::registration_options_json(options);
+        result.status = WebAuthnOptionsResult::Status::Ok;
+        audit(site, &user, user.username, "mfa_enroll", "pending", context, "webauthn", now);
+    } catch (const std::exception& error) {
+        result.status = WebAuthnOptionsResult::Status::Internal;
+        result.detail = error.what();
+    }
+    return result;
+}
+
+WebAuthnOptionsResult Service::begin_webauthn_assertion(
+    const config::Site& site, std::string_view session_id, std::string_view rp_id,
+    std::string_view origin, const RequestContext& context, std::int64_t now) {
+    WebAuthnOptionsResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = WebAuthnOptionsResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        result.status = WebAuthnOptionsResult::Status::NotConfigured;
+        result.detail = "webauthn unavailable";
+        return result;
+    }
+    if (rp_id.empty() || origin.empty()) {
+        result.status = WebAuthnOptionsResult::Status::Internal;
+        result.detail = "the relying party id or origin is missing";
+        return result;
+    }
+    const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = WebAuthnOptionsResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    try {
+        const std::vector<store::WebAuthnCredential> credentials =
+            store->list_webauthn(user.id, rp_id);
+        if (credentials.empty()) {
+            result.status = WebAuthnOptionsResult::Status::NoCredentials;
+            result.detail = "no passkey is registered for this domain";
+            return result;
+        }
+        const std::string challenge = crypto::random_token(32);
+        webauthn::AssertionOptions options;
+        options.challenge = challenge;
+        options.rp_id = std::string(rp_id);
+        for (const store::WebAuthnCredential& credential : credentials) {
+            options.allow.push_back({credential.credential_id, credential.transports});
+        }
+
+        json::Value state = json::Value::object();
+        state.set("site", json::Value(site.id));
+        state.set("purpose", json::Value("authentication"));
+        state.set("challenge", json::Value(challenge));
+        state.set("rp_id", json::Value(std::string(rp_id)));
+        state.set("origin", json::Value(std::string(origin)));
+        state.set("uid", json::Value(user.id));
+        state.set("sid", json::Value(crypto::sha256_hex(session_id)));
+        state.set("exp", json::Value(static_cast<double>(now + 5 * 60 * 1000)));
+
+        {
+            std::lock_guard lock(webauthn_mutex_);
+            result.state_cookie = secret_box::seal(webauthn_key_locked(), state.dump());
+        }
+        result.options_json = webauthn::assertion_options_json(options);
+        result.status = WebAuthnOptionsResult::Status::Ok;
+        audit(site, &user, user.username, "step_up", "pending", context, "webauthn", now);
+    } catch (const std::exception& error) {
+        result.status = WebAuthnOptionsResult::Status::Internal;
+        result.detail = error.what();
+    }
+    return result;
+}
+
+StepUpResult Service::finish_webauthn_registration(
+    const config::Site& site, std::string_view session_id, std::string_view state_cookie,
+    std::string_view response_json, const RequestContext& context, std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "webauthn unavailable";
+        return result;
+    }
+    const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = StepUpResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    json::Value state;
+    std::string detail;
+    if (!read_webauthn_state(state_cookie, site, "registration", user, session_id, now, &state,
+                             &detail)) {
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = detail;
+        audit(site, &user, user.username, "mfa_enroll", "failure", context, detail, now);
+        return result;
+    }
+
+    try {
+        const std::string rp_id = json_string(state, "rp_id");
+        const webauthn::Registration registration = webauthn::verify_registration(
+            response_json, json_string(state, "challenge"),
+            {json_string(state, "origin")}, rp_id);
+        for (const store::WebAuthnCredential& credential : store->list_webauthn(user.id, rp_id)) {
+            if (credential.credential_id == registration.credential_id) {
+                result.status = StepUpResult::Status::Invalid;
+                result.detail = "this passkey is already registered for the account";
+                audit(site, &user, user.username, "mfa_enroll", "failure", context,
+                      "duplicate webauthn credential", now);
+                return result;
+            }
+        }
+
+        store::WebAuthnCredential credential;
+        credential.id = crypto::random_token(16);
+        credential.user_id = user.id;
+        credential.rp_id = rp_id;
+        credential.credential_id = registration.credential_id;
+        credential.public_key = registration.public_key;
+        credential.sign_count = registration.sign_count;
+        credential.transports = registration.transports;
+        credential.aaguid = registration.aaguid;
+        credential.label = json_string(state, "label");
+        credential.created_at = now;
+        credential.last_used_at = 0;
+        store->insert_webauthn(credential);
+
+        limiter_.reset(key);
+        result.score = add_factor(site, session_id, "webauthn", record);
+        result.user_id = user.username_lower;
+        result.status = StepUpResult::Status::Ok;
+        audit(site, &user, user.username, "mfa_enroll", "success", context, "webauthn", now);
+    } catch (const webauthn::Error& error) {
+        limiter_.record_failure(key, now);
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = error.what();
+        audit(site, &user, user.username, "mfa_enroll", "failure", context, error.what(), now);
+    } catch (const std::exception& error) {
+        result.status = StepUpResult::Status::Internal;
+        result.detail = error.what();
+    }
+    return result;
+}
+
+StepUpResult Service::finish_webauthn_assertion(
+    const config::Site& site, std::string_view session_id, std::string_view state_cookie,
+    std::string_view response_json, const RequestContext& context, std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "webauthn unavailable";
+        return result;
+    }
+    const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
+    if (limiter_.blocked(key, now)) {
+        result.status = StepUpResult::Status::RateLimited;
+        result.detail = "too many failed attempts";
+        return result;
+    }
+
+    json::Value state;
+    std::string detail;
+    if (!read_webauthn_state(state_cookie, site, "authentication", user, session_id, now,
+                             &state, &detail)) {
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = detail;
+        audit(site, &user, user.username, "step_up", "failure", context, detail, now);
+        return result;
+    }
+
+    try {
+        const std::string rp_id = json_string(state, "rp_id");
+        const std::string credential_id =
+            webauthn::credential_id_from_response(response_json);
+        std::optional<store::WebAuthnCredential> matched;
+        for (const store::WebAuthnCredential& credential : store->list_webauthn(user.id, rp_id)) {
+            if (credential.credential_id == credential_id) {
+                matched = credential;
+                break;
+            }
+        }
+        if (!matched.has_value()) {
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "the passkey is not registered for this account";
+            audit(site, &user, user.username, "step_up", "failure", context,
+                  "unknown webauthn credential", now);
+            return result;
+        }
+
+        const webauthn::Assertion assertion = webauthn::verify_assertion(
+            response_json, json_string(state, "challenge"), {json_string(state, "origin")},
+            rp_id, matched->public_key, matched->sign_count, webauthn::user_handle(user.id));
+        const std::int64_t sign_count =
+            assertion.sign_count > matched->sign_count ? assertion.sign_count
+                                                       : matched->sign_count;
+        store->update_webauthn(matched->id, sign_count, now, matched->label);
+
+        limiter_.reset(key);
+        result.score = add_factor(site, session_id, "webauthn", record);
+        result.user_id = user.username_lower;
+        result.status = StepUpResult::Status::Ok;
+        audit(site, &user, user.username, "step_up", "success", context, "webauthn", now);
+    } catch (const webauthn::Error& error) {
+        limiter_.record_failure(key, now);
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = error.what();
+        audit(site, &user, user.username, "step_up", "failure", context, error.what(), now);
+    } catch (const std::exception& error) {
+        result.status = StepUpResult::Status::Internal;
+        result.detail = error.what();
+    }
+    return result;
+}
+
+std::vector<WebAuthnCredentialInfo> Service::webauthn_credentials(const config::Site& site,
+                                                                 const users::User& user) {
+    std::vector<WebAuthnCredentialInfo> result;
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        return result;
+    }
+    try {
+        for (const store::WebAuthnCredential& credential : store->list_webauthn(user.id, {})) {
+            WebAuthnCredentialInfo info;
+            info.id = credential.id;
+            info.label = credential.label.empty() ? "Passkey" : credential.label;
+            info.rp_id = credential.rp_id;
+            info.transports = credential.transports;
+            info.created_at = credential.created_at;
+            info.last_used_at = credential.last_used_at;
+            result.push_back(std::move(info));
+        }
+    } catch (const std::exception&) {
+        result.clear();
+    }
+    return result;
+}
+
+StepUpResult Service::remove_webauthn_credential(
+    const config::Site& site, std::string_view session_id, std::string_view password,
+    std::string_view credential_row_id, const RequestContext& context, std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr || !method_enabled(site, "webauthn")) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "webauthn unavailable";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    try {
+        bool removed = false;
+        for (const store::WebAuthnCredential& credential : store->list_webauthn(user.id, {})) {
+            if (credential.id == credential_row_id) {
+                store->delete_webauthn(credential.id);
+                removed = true;
+                break;
+            }
+        }
+        if (!removed) {
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "the passkey does not exist";
+            return result;
+        }
+        result.score = record.score;
+        result.user_id = user.username_lower;
+        result.status = StepUpResult::Status::Ok;
+        audit(site, &user, user.username, "mfa_unbind", "success", context, "webauthn", now);
+    } catch (const std::exception& error) {
+        result.status = StepUpResult::Status::Internal;
+        result.detail = error.what();
+    }
     return result;
 }
 

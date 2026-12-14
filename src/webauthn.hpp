@@ -49,6 +49,10 @@ std::string assertion_options_json(const AssertionOptions& options);
 // handle to 64 bytes; a SHA-256 digest is 32 bytes.
 std::string user_handle(std::string_view user_id);
 
+// Canonical base64url credential id from a browser response, used to look up
+// the stored credential before signature verification.
+std::string credential_id_from_response(std::string_view response_json);
+
 struct Registration {
     std::string credential_id;  // base64url
     std::string public_key;     // base64url encoded COSE key

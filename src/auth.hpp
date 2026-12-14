@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "config.hpp"
+#include "json.hpp"
 #include "mfa.hpp"
 #include "rate_limit.hpp"
 #include "session.hpp"
@@ -97,6 +98,33 @@ struct EmailOtpSendResult {
     Status status = Status::Internal;
     std::string detail;
     std::int64_t expires_at = 0;
+};
+
+// WebAuthn (passkey) helpers hand back the options JSON and the sealed state
+// cookie the browser must carry through the ceremony.
+struct WebAuthnOptionsResult {
+    enum class Status {
+        Ok,
+        NoSession,
+        NotConfigured,
+        InvalidPassword,
+        RateLimited,
+        NoCredentials,
+        Internal,
+    };
+    Status status = Status::Internal;
+    std::string options_json;
+    std::string state_cookie;
+    std::string detail;
+};
+
+struct WebAuthnCredentialInfo {
+    std::string id;  // database row id, used for removal
+    std::string label;
+    std::string rp_id;
+    std::string transports;
+    std::int64_t created_at = 0;
+    std::int64_t last_used_at = 0;
 };
 
 struct PasswordChangeResult {
@@ -206,6 +234,55 @@ class Service {
                                    std::string_view code,
                                    const RequestContext& context,
                                    std::int64_t now);
+
+    // Starts a WebAuthn registration. The password is re-checked so a stolen
+    // session cannot silently add a new credential. `rp_id` and `origin` come
+    // from the request host and scheme; the browser signs over them.
+    WebAuthnOptionsResult begin_webauthn_registration(const config::Site& site,
+                                                      std::string_view session_id,
+                                                      std::string_view password,
+                                                      std::string_view label,
+                                                      std::string_view rp_id,
+                                                      std::string_view origin,
+                                                      const RequestContext& context,
+                                                      std::int64_t now);
+
+    // Starts a WebAuthn assertion for an already authenticated session.
+    WebAuthnOptionsResult begin_webauthn_assertion(const config::Site& site,
+                                                   std::string_view session_id,
+                                                   std::string_view rp_id,
+                                                   std::string_view origin,
+                                                   const RequestContext& context,
+                                                   std::int64_t now);
+
+    // Completes either ceremony. The sealed state cookie carries the
+    // challenge, relying party id, origin and user, so the callback needs no
+    // server-side ceremony state.
+    StepUpResult finish_webauthn_registration(const config::Site& site,
+                                              std::string_view session_id,
+                                              std::string_view state_cookie,
+                                              std::string_view response_json,
+                                              const RequestContext& context,
+                                              std::int64_t now);
+
+    StepUpResult finish_webauthn_assertion(const config::Site& site,
+                                           std::string_view session_id,
+                                           std::string_view state_cookie,
+                                           std::string_view response_json,
+                                           const RequestContext& context,
+                                           std::int64_t now);
+
+    // Credentials of a user for the self-service page (every relying party).
+    std::vector<WebAuthnCredentialInfo> webauthn_credentials(const config::Site& site,
+                                                            const users::User& user);
+
+    // Removes one credential after re-checking the password.
+    StepUpResult remove_webauthn_credential(const config::Site& site,
+                                            std::string_view session_id,
+                                            std::string_view password,
+                                            std::string_view credential_row_id,
+                                            const RequestContext& context,
+                                            std::int64_t now);
 
     // Starts TOTP enrollment for the session user. The password is required
     // again so a stolen session cannot silently add a new factor.
@@ -320,6 +397,25 @@ class Service {
                               const RequestContext& context,
                               std::int64_t now);
 
+    // SQL user store behind a mixed site, or nullptr when the namespace is not
+    // writable.
+    store::SqlUserStore* sql_store_for(const config::Site& site);
+
+    // Loads and validates a sealed WebAuthn ceremony state. Returns false and
+    // fills `detail` on any mismatch.
+    bool read_webauthn_state(std::string_view cookie,
+                             const config::Site& site,
+                             std::string_view purpose,
+                             const users::User& user,
+                             std::string_view session_id,
+                             std::int64_t now,
+                             json::Value* state,
+                             std::string* detail);
+
+    // Loads (or creates) the WebAuthn state key; callers hold
+    // webauthn_mutex_.
+    const std::string& webauthn_key_locked();
+
     int add_factor(const config::Site& site,
                    std::string_view session_id,
                    std::string_view factor,
@@ -332,6 +428,8 @@ class Service {
     RateLimiter limiter_;
     std::mutex mfa_mutex_;
     std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
+    std::mutex webauthn_mutex_;
+    std::optional<std::string> webauthn_key_;
     std::mutex ticket_mutex_;
     std::optional<std::string> ticket_key_;
     std::mutex external_mutex_;

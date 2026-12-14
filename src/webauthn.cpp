@@ -492,6 +492,18 @@ std::string user_handle(std::string_view user_id) {
     return crypto::base64url_encode(crypto::sha256(user_id));
 }
 
+std::string credential_id_from_response(std::string_view response_json) {
+    const json::Value document = parse_json(response_json, "WebAuthn response");
+    if (!document.is_object()) {
+        throw Error("WebAuthn response is not an object");
+    }
+    const std::string text =
+        document.find("rawId") != nullptr && document.find("rawId")->is_string()
+            ? std::string(document.find("rawId")->as_string())
+            : require_string(document, "id", "credential id");
+    return crypto::base64url_encode(decode_base64(text));
+}
+
 std::string registration_options_json(const RegistrationOptions& options) {
     json::Value public_key = json::Value::object();
     public_key.set("challenge", json::Value(options.challenge));

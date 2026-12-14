@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <ctime>
 #include <map>
 #include <filesystem>
 #include <memory>
@@ -64,6 +65,18 @@ std::string html_escape(std::string_view value) {
         }
     }
     return out;
+}
+
+std::string format_time(std::int64_t ms) {
+    if (ms <= 0) {
+        return "-";
+    }
+    const std::time_t seconds = static_cast<std::time_t>(ms / 1000);
+    std::tm parts{};
+    ::gmtime_r(&seconds, &parts);
+    char buffer[32];
+    ::strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M", &parts);
+    return buffer;
 }
 
 // Shows enough of the address to recognise it without printing the whole
@@ -235,7 +248,133 @@ std::string cookie_header(std::string_view name, std::string_view value, std::st
 }
 
 bool request_is_secure(const http::request<http::string_body>& request) {
-    return request["X-Forwarded-Proto"] == "https";
+    std::string proto = std::string(request["X-Forwarded-Proto"]);
+    const std::size_t comma = proto.find(',');
+    if (comma != std::string::npos) {
+        proto.resize(comma);
+    }
+    const std::size_t first = proto.find_first_not_of(" \t");
+    const std::size_t last = proto.find_last_not_of(" \t");
+    if (first == std::string::npos) {
+        return false;
+    }
+    proto = proto.substr(first, last - first + 1);
+    for (char& c : proto) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return proto == "https";
+}
+
+std::string first_header_value(std::string_view value) {
+    std::string text(value);
+    const std::size_t comma = text.find(',');
+    if (comma != std::string::npos) {
+        text.resize(comma);
+    }
+    const std::size_t first = text.find_first_not_of(" \t");
+    const std::size_t last = text.find_last_not_of(" \t");
+    if (first == std::string::npos) {
+        return {};
+    }
+    return text.substr(first, last - first + 1);
+}
+
+struct UrlParts {
+    std::string scheme;
+    std::string host;
+};
+
+UrlParts parse_url(std::string_view url) {
+    UrlParts parts;
+    const std::size_t scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos) {
+        return parts;
+    }
+    parts.scheme.assign(url.substr(0, scheme_end));
+    std::string_view rest = url.substr(scheme_end + 3);
+    const std::size_t slash = rest.find('/');
+    if (slash != std::string_view::npos) {
+        rest = rest.substr(0, slash);
+    }
+    parts.host.assign(rest);
+    for (char& c : parts.scheme) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return parts;
+}
+
+// Host and origin the browser sees. `X-Forwarded-*` wins because the service
+// itself always listens on a plain socket behind nginx.
+std::string request_host(const http::request<http::string_body>& request,
+                         std::string_view public_url) {
+    std::string host = first_header_value(request["X-Forwarded-Host"]);
+    if (host.empty()) {
+        host = first_header_value(request[http::field::host]);
+    }
+    if (host.empty()) {
+        host = parse_url(public_url).host;
+    }
+    return host;
+}
+
+std::string request_origin(const http::request<http::string_body>& request,
+                           std::string_view public_url) {
+    std::string scheme = first_header_value(request["X-Forwarded-Proto"]);
+    for (char& c : scheme) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    std::string host = request_host(request, public_url);
+    if (scheme != "http" && scheme != "https") {
+        const UrlParts parts = parse_url(public_url);
+        scheme = parts.scheme == "https" ? "https" : "http";
+    }
+    if (scheme == "https" && host.size() > 4 && host.rfind(":443") == host.size() - 4) {
+        host.resize(host.size() - 4);
+    } else if (scheme == "http" && host.size() > 3 &&
+               host.rfind(":80") == host.size() - 3) {
+        host.resize(host.size() - 3);
+    }
+    return scheme + "://" + host;
+}
+
+std::string request_rp_id(const http::request<http::string_body>& request,
+                          std::string_view public_url) {
+    return auth::normalize_host(request_host(request, public_url));
+}
+
+std::string webauthn_script(bool create, std::string_view nonce) {
+    std::string html = "<script nonce=\"" + html_escape(nonce) + "\">";
+    html += "(function(){"
+            "var input=document.getElementById('webauthn-options');"
+            "var status=document.getElementById('webauthn-status');"
+            "if(!window.PublicKeyCredential){status.textContent='此浏览器不支持通行密钥。';return;}"
+            "var options=JSON.parse(input.value);"
+            "function b64(buffer){var bytes=new Uint8Array(buffer);var s='';"
+            "for(var i=0;i<bytes.length;i++){s+=String.fromCharCode(bytes[i]);}"
+            "return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}"
+            "function finish(payload){"
+            "document.getElementById('webauthn-credential').value=JSON.stringify(payload);"
+            "document.getElementById('webauthn-finish').submit();}"
+            "function failed(err){status.textContent='操作已取消或失败：'+"
+            "(err&&err.message?err.message:String(err));}";
+    if (create) {
+        html += "navigator.credentials.create({publicKey:options.publicKey}).then(function(cred){"
+                "finish({id:cred.id,rawId:b64(cred.rawId),type:cred.type,response:{"
+                "clientDataJSON:b64(cred.response.clientDataJSON),"
+                "attestationObject:b64(cred.response.attestationObject),"
+                "transports:(cred.response.getTransports?cred.response.getTransports():[])"
+                "}});}).catch(failed);";
+    } else {
+        html += "navigator.credentials.get({publicKey:options.publicKey}).then(function(cred){"
+                "finish({id:cred.id,rawId:b64(cred.rawId),type:cred.type,response:{"
+                "clientDataJSON:b64(cred.response.clientDataJSON),"
+                "authenticatorData:b64(cred.response.authenticatorData),"
+                "signature:b64(cred.response.signature),"
+                "userHandle:cred.response.userHandle?b64(cred.response.userHandle):null"
+                "}});}).catch(failed);";
+    }
+    html += "})();</script>";
+    return html;
 }
 
 std::string login_page(const std::string& site_id, const std::string& rd, const std::string& csrf,
@@ -313,6 +452,13 @@ struct MfaPageState {
     std::string pending_secret;
     std::string pending_uri;
     std::vector<std::string> new_codes;
+    bool webauthn_enabled = false;
+    std::size_t webauthn_credentials = 0;
+    std::string webauthn_register_json;
+    std::string webauthn_assert_json;
+    std::string webauthn_state_cookie;
+    bool clear_webauthn_cookie = false;
+    std::string nonce;
 };
 
 std::string mfa_page(const MfaPageState& state) {
@@ -435,12 +581,49 @@ std::string mfa_page(const MfaPageState& state) {
         }
     }
 
+    if (state.webauthn_enabled) {
+        html += "<h2>通行密钥</h2>";
+        const bool registering = !state.webauthn_register_json.empty();
+        const std::string options_json =
+            registering ? state.webauthn_register_json : state.webauthn_assert_json;
+        if (!options_json.empty()) {
+            html += "<p class=\"hint\">请按浏览器的提示完成通行密钥操作。</p>";
+            html += "<input type=\"hidden\" id=\"webauthn-options\" value=\"" +
+                    html_escape(options_json) + "\">";
+            html += "<p id=\"webauthn-status\" class=\"hint\">正在等待通行密钥…</p>";
+            html += "<form id=\"webauthn-finish\" method=\"post\" action=\"/auth/mfa\">" +
+                    hidden + "<input type=\"hidden\" name=\"action\" value=\"" +
+                    (registering ? "webauthn_register" : "webauthn_assert") +
+                    "\"><input type=\"hidden\" id=\"webauthn-credential\" "
+                    "name=\"credential\" value=\"\"></form>";
+            html += webauthn_script(registering, state.nonce);
+        } else if (state.webauthn_credentials > 0) {
+            html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_assert\">"
+                    "<p class=\"hint\">该域名下已绑定 " +
+                    std::to_string(state.webauthn_credentials) +
+                    " 个通行密钥。</p>"
+                    "<button type=\"submit\">使用通行密钥验证</button></form>";
+        } else {
+            html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_register\">"
+                    "<p class=\"hint\">输入密码后绑定通行密钥，用于以后的二次验证。</p>"
+                    "<label for=\"webauthn-password\">密码</label>"
+                    "<input id=\"webauthn-password\" name=\"password\" type=\"password\" "
+                    "autocomplete=\"current-password\" required>"
+                    "<label for=\"webauthn-label\">名称（可选）</label>"
+                    "<input id=\"webauthn-label\" name=\"label\" type=\"text\" "
+                    "autocomplete=\"off\" placeholder=\"例如：笔记本指纹\">"
+                    "<button type=\"submit\">绑定通行密钥</button></form>";
+        }
+    }
+
     const bool any_option = (state.totp_enabled && state.totp_enrolled) ||
                             (state.totp_enabled && !state.totp_enrolled) ||
                             !state.pending_secret.empty() || !state.new_codes.empty() ||
                             (state.recovery_enabled && state.recovery_left > 0) ||
                             (state.recovery_enabled && state.recovery_left == 0) ||
-                            state.email_otp_enabled;
+                            state.email_otp_enabled || state.webauthn_enabled;
     if (!any_option) {
         html += "<p class=\"hint\">该站点没有可用的二次验证方式，请联系管理员。</p>";
     }
@@ -463,6 +646,12 @@ struct ManagePageState {
     bool recovery_enabled = false;
     std::size_t recovery_left = 0;
     std::vector<std::string> new_codes;
+    bool webauthn_enabled = false;
+    std::vector<auth::WebAuthnCredentialInfo> credentials;
+    std::string webauthn_register_json;
+    std::string webauthn_state_cookie;
+    bool clear_webauthn_cookie = false;
+    std::string nonce;
 };
 
 std::string manage_page(const ManagePageState& state) {
@@ -548,6 +737,51 @@ std::string manage_page(const ManagePageState& state) {
             html += "<span>" + html_escape(code) + "</span>";
         }
         html += "</div>";
+    }
+
+    if (state.webauthn_enabled) {
+        html += "<h2>通行密钥</h2>";
+        if (!state.webauthn_register_json.empty()) {
+            html += "<p class=\"hint\">请按浏览器的提示完成通行密钥绑定。</p>";
+            html += "<input type=\"hidden\" id=\"webauthn-options\" value=\"" +
+                    html_escape(state.webauthn_register_json) + "\">";
+            html += "<p id=\"webauthn-status\" class=\"hint\">正在等待通行密钥…</p>";
+            html += "<form id=\"webauthn-finish\" method=\"post\" action=\"/auth/manage\">" +
+                    hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"webauthn_register\">"
+                    "<input type=\"hidden\" id=\"webauthn-credential\" name=\"credential\" "
+                    "value=\"\"></form>";
+            html += webauthn_script(true, state.nonce);
+        } else {
+            html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_register\">"
+                    "<label for=\"webauthn-password\">密码</label>"
+                    "<input id=\"webauthn-password\" name=\"password\" type=\"password\" "
+                    "autocomplete=\"current-password\" required>"
+                    "<label for=\"webauthn-label\">名称（可选）</label>"
+                    "<input id=\"webauthn-label\" name=\"label\" type=\"text\" "
+                    "autocomplete=\"off\" placeholder=\"例如：手机\">"
+                    "<button type=\"submit\">绑定新的通行密钥</button></form>";
+        }
+        for (const auth::WebAuthnCredentialInfo& credential : state.credentials) {
+            html += "<div class=\"meta\">" + html_escape(credential.label) + " · " +
+                    html_escape(credential.rp_id) + " · 绑定于 " +
+                    html_escape(format_time(credential.created_at));
+            if (credential.last_used_at > 0) {
+                html += " · 最近使用 " + html_escape(format_time(credential.last_used_at));
+            }
+            html += "</div>";
+            html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+                    "<input type=\"hidden\" name=\"action\" value=\"webauthn_remove\">"
+                    "<input type=\"hidden\" name=\"credential_id\" value=\"" +
+                    html_escape(credential.id) + "\">"
+                    "<label for=\"remove-password-" + html_escape(credential.id) +
+                    "\">密码</label>"
+                    "<input id=\"remove-password-" + html_escape(credential.id) +
+                    "\" name=\"password\" type=\"password\" "
+                    "autocomplete=\"current-password\" required>"
+                    "<button class=\"danger\" type=\"submit\">移除这个通行密钥</button></form>";
+        }
     }
 
     html += "<div class=\"footer\"><a href=\"" + html_escape(state.rd) +
@@ -968,15 +1202,19 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
         state->email_otp_enabled = auth::Service::method_enabled(site, "email_otp");
+        state->webauthn_enabled = auth::Service::method_enabled(site, "webauthn");
         if (state->email_otp_enabled) {
             state->email_masked = mask_email(user.email);
         }
         mfa::Manager* manager = service_->mfa_for(site);
-        if (manager == nullptr) {
-            return;
+        if (manager != nullptr) {
+            state->totp_enrolled = manager->totp_enrolled(user.id);
+            state->recovery_left = manager->recovery_codes_left(user.id);
         }
-        state->totp_enrolled = manager->totp_enrolled(user.id);
-        state->recovery_left = manager->recovery_codes_left(user.id);
+        if (state->webauthn_enabled) {
+            state->webauthn_credentials =
+                service_->webauthn_credentials(site, user).size();
+        }
     }
 
     http::response<http::string_body> render_mfa(const MfaPageState& state, unsigned version,
@@ -985,8 +1223,23 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                       "text/html; charset=utf-8");
         response.set(http::field::set_cookie,
                      cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
-        response.set("Content-Security-Policy",
-                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        if (!state.webauthn_state_cookie.empty()) {
+            response.insert(http::field::set_cookie,
+                            cookie_header("sha_webauthn", state.webauthn_state_cookie, "/auth",
+                                          600, secure, true));
+        } else if (state.clear_webauthn_cookie) {
+            response.insert(http::field::set_cookie,
+                            cookie_header("sha_webauthn", "", "/auth", 0, secure, true));
+        }
+        std::string policy =
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+            "base-uri 'none'; frame-ancestors 'none'";
+        if (!state.nonce.empty()) {
+            policy += "; script-src 'nonce-" + state.nonce + "'";
+        }
+        response.set("Content-Security-Policy", policy);
+        response.set("Permissions-Policy",
+                     "publickey-credentials-get=(self), publickey-credentials-create=(self)");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
         return response;
@@ -998,10 +1251,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state->score = authz.session.score;
         state->totp_enabled = auth::Service::method_enabled(site, "totp");
         state->recovery_enabled = auth::Service::method_enabled(site, "recovery");
+        state->webauthn_enabled = auth::Service::method_enabled(site, "webauthn");
         mfa::Manager* manager = service_->mfa_for(site);
         if (manager != nullptr) {
             state->totp_enrolled = manager->totp_enrolled(authz.user.id);
             state->recovery_left = manager->recovery_codes_left(authz.user.id);
+        }
+        if (state->webauthn_enabled) {
+            state->credentials = service_->webauthn_credentials(site, authz.user);
         }
     }
 
@@ -1011,8 +1268,23 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                       "text/html; charset=utf-8");
         response.set(http::field::set_cookie,
                      cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
-        response.set("Content-Security-Policy",
-                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        if (!state.webauthn_state_cookie.empty()) {
+            response.insert(http::field::set_cookie,
+                            cookie_header("sha_webauthn", state.webauthn_state_cookie, "/auth",
+                                          600, secure, true));
+        } else if (state.clear_webauthn_cookie) {
+            response.insert(http::field::set_cookie,
+                            cookie_header("sha_webauthn", "", "/auth", 0, secure, true));
+        }
+        std::string policy =
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+            "base-uri 'none'; frame-ancestors 'none'";
+        if (!state.nonce.empty()) {
+            policy += "; script-src 'nonce-" + state.nonce + "'";
+        }
+        response.set("Content-Security-Policy", policy);
+        response.set("Permissions-Policy",
+                     "publickey-credentials-get=(self), publickey-credentials-create=(self)");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
         return response;
@@ -1056,6 +1328,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf;
+        state.nonce = crypto::random_token(16);
         fill_manage_state(site, authz, &state);
         return render_manage(state, version, request_is_secure(request));
     }
@@ -1097,6 +1370,17 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf_cookie;
+        state.nonce = crypto::random_token(16);
+
+        const std::string webauthn_state =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_webauthn")
+                .value_or(std::string{});
+        const std::string rp_id =
+            request_rp_id(request, service_->config().server.public_url);
+        const std::string origin =
+            request_origin(request, service_->config().server.public_url);
 
         const auto now = now_ms();
         if (action == "change_password") {
@@ -1144,6 +1428,43 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
                                   ? "密码错误"
                                   : "无法生成恢复码";
+            }
+        } else if (action == "webauthn_begin_register") {
+            const auto result = service_->begin_webauthn_registration(
+                site, cookie, password, form_field(form, "label").value_or(""), rp_id, origin,
+                base_context, now);
+            if (result.status == auth::WebAuthnOptionsResult::Status::Ok) {
+                state.webauthn_register_json = result.options_json;
+                state.webauthn_state_cookie = result.state_cookie;
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
+                state.error = "密码错误";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else {
+                state.error = "无法开始绑定通行密钥";
+            }
+        } else if (action == "webauthn_register") {
+            const auto result = service_->finish_webauthn_registration(
+                site, cookie, webauthn_state,
+                form_field(form, "credential").value_or(""), base_context, now);
+            state.clear_webauthn_cookie = true;
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                state.notice = "通行密钥已绑定。";
+            } else if (result.status == auth::StepUpResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else {
+                state.error = "通行密钥绑定失败，请重试。";
+            }
+        } else if (action == "webauthn_remove") {
+            const auto result = service_->remove_webauthn_credential(
+                site, cookie, password, form_field(form, "credential_id").value_or(""),
+                base_context, now);
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                state.notice = "通行密钥已移除。";
+            } else if (result.status == auth::StepUpResult::Status::Invalid) {
+                state.error = "密码错误或通行密钥不存在";
+            } else {
+                state.error = "无法移除通行密钥";
             }
         } else {
             state.error = "未知操作";
@@ -1202,6 +1523,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf;
+        state.nonce = crypto::random_token(16);
         fill_mfa_state(site, authz.user, &state);
         return render_mfa(state, version, secure);
     }
@@ -1242,6 +1564,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         state.site_id = display_site_id(site);
         state.rd = rd;
         state.csrf = csrf_cookie;
+        state.nonce = crypto::random_token(16);
+        const std::string webauthn_state =
+            cookie_value(std::string_view(request[http::field::cookie].data(),
+                                          request[http::field::cookie].size()),
+                         "sha_webauthn")
+                .value_or(std::string{});
+        const std::string rp_id =
+            request_rp_id(request, service_->config().server.public_url);
+        const std::string origin =
+            request_origin(request, service_->config().server.public_url);
         fill_mfa_state(site, authz.user, &state);
 
         // Returns true when the target path is satisfied now; the caller then
@@ -1349,11 +1681,82 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                   ? "尝试次数过多，请稍后再试"
                                   : "无法生成恢复码";
             }
+        } else if (action == "webauthn_begin_register") {
+            const auto result = service_->begin_webauthn_registration(
+                site, cookie, password, form_field(form, "label").value_or(""), rp_id, origin,
+                base_context, now);
+            if (result.status == auth::WebAuthnOptionsResult::Status::Ok) {
+                state.webauthn_register_json = result.options_json;
+                state.webauthn_state_cookie = result.state_cookie;
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
+                state.error = "密码错误";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::NoSession) {
+                return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+            } else {
+                state.error = "无法开始绑定通行密钥";
+            }
+        } else if (action == "webauthn_register") {
+            const auto result = service_->finish_webauthn_registration(
+                site, cookie, webauthn_state,
+                form_field(form, "credential").value_or(""), base_context, now);
+            state.clear_webauthn_cookie = true;
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                fill_mfa_state(site, authz.user, &state);
+                if (reaches_target()) {
+                    auto response = redirect_response(rd, version);
+                    add_ticket_cookie(site, cookie, response, secure);
+                    return response;
+                }
+                state.notice = "通行密钥已绑定。";
+            } else if (result.status == auth::StepUpResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else if (result.status == auth::StepUpResult::Status::NoSession) {
+                return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+            } else {
+                state.error = "通行密钥绑定失败，请重试。";
+            }
+        } else if (action == "webauthn_begin_assert") {
+            const auto result =
+                service_->begin_webauthn_assertion(site, cookie, rp_id, origin, base_context, now);
+            if (result.status == auth::WebAuthnOptionsResult::Status::Ok) {
+                state.webauthn_assert_json = result.options_json;
+                state.webauthn_state_cookie = result.state_cookie;
+            } else if (result.status ==
+                       auth::WebAuthnOptionsResult::Status::NoCredentials) {
+                state.error = "该域名下还没有绑定通行密钥，请先绑定。";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else {
+                state.error = "无法开始通行密钥验证";
+            }
+        } else if (action == "webauthn_assert") {
+            const auto result = service_->finish_webauthn_assertion(
+                site, cookie, webauthn_state,
+                form_field(form, "credential").value_or(""), base_context, now);
+            state.clear_webauthn_cookie = true;
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                fill_mfa_state(site, authz.user, &state);
+                if (reaches_target()) {
+                    auto response = redirect_response(rd, version);
+                    add_ticket_cookie(site, cookie, response, secure);
+                    return response;
+                }
+                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+            } else if (result.status == auth::StepUpResult::Status::RateLimited) {
+                state.error = "尝试次数过多，请稍后再试";
+            } else if (result.status == auth::StepUpResult::Status::NoSession) {
+                return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+            } else {
+                state.error = "通行密钥验证失败，请重试。";
+            }
         } else {
             state.error = "未知操作";
         }
 
-        if (action == "totp" || action == "recovery") {
+        if (action == "totp" || action == "recovery" || action == "webauthn_register" ||
+            action == "webauthn_assert") {
             fill_mfa_state(site, authz.user, &state);
         }
         return render_mfa(state, version, secure);
