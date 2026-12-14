@@ -472,6 +472,10 @@ bool Service::method_enabled(const config::Site& site, std::string_view method) 
 }
 
 int Service::points_for(std::string_view factor) const {
+    if (factor.rfind("oauth:", 0) == 0) {
+        const auto provider = config_.providers.find(std::string(factor.substr(6)));
+        return provider == config_.providers.end() ? 0 : provider->second.points;
+    }
     const auto it = config_.points.find(std::string(factor));
     return it == config_.points.end() ? 0 : it->second;
 }
@@ -1452,6 +1456,97 @@ StepUpResult Service::remove_webauthn_credential(
     return result;
 }
 
+std::vector<std::string> Service::oauth_factor_providers(const config::Site& site) const {
+    std::vector<std::string> providers;
+    for (const std::string& method : site.methods) {
+        if (method.rfind("oauth:", 0) != 0) {
+            continue;
+        }
+        const std::string name = method.substr(6);
+        if (config_.providers.count(name) != 0) {
+            providers.push_back(name);
+        }
+    }
+    return providers;
+}
+
+std::vector<OAuthIdentityInfo> Service::oauth_identities(const config::Site& site,
+                                                       const users::User& user) {
+    std::vector<OAuthIdentityInfo> result;
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr) {
+        return result;
+    }
+    try {
+        for (const store::OAuthIdentity& identity : store->list_oauth_identities(user.id)) {
+            OAuthIdentityInfo info;
+            info.id = identity.id;
+            info.provider = identity.provider;
+            info.subject = identity.subject;
+            info.email = identity.email;
+            info.linked_at = identity.linked_at;
+            info.auto_linked = identity.auto_linked;
+            result.push_back(std::move(info));
+        }
+    } catch (const std::exception&) {
+        result.clear();
+    }
+    return result;
+}
+
+StepUpResult Service::remove_oauth_identity(const config::Site& site,
+                                             std::string_view session_id,
+                                             std::string_view password,
+                                             std::string_view identity_id,
+                                             const RequestContext& context, std::int64_t now) {
+    StepUpResult result;
+    store::SessionRecord record;
+    users::User user;
+    if (!load_session_user(site, session_id, now, &record, &user)) {
+        result.status = StepUpResult::Status::NoSession;
+        result.detail = "no valid session";
+        return result;
+    }
+    store::SqlUserStore* store = sql_store_for(site);
+    if (store == nullptr) {
+        result.status = StepUpResult::Status::NotConfigured;
+        result.detail = "the namespace has no writable user store";
+        return result;
+    }
+    if (!verify_user_password(site, user, password, context, now)) {
+        result.status = StepUpResult::Status::Invalid;
+        result.detail = "wrong password";
+        return result;
+    }
+
+    try {
+        bool removed = false;
+        std::string provider;
+        for (const store::OAuthIdentity& identity : store->list_oauth_identities(user.id)) {
+            if (identity.id == identity_id) {
+                store->delete_oauth_identity(identity.id);
+                provider = identity.provider;
+                removed = true;
+                break;
+            }
+        }
+        if (!removed) {
+            result.status = StepUpResult::Status::Invalid;
+            result.detail = "the OAuth binding does not exist";
+            return result;
+        }
+        result.score = record.score;
+        result.user_id = user.username_lower;
+        result.status = StepUpResult::Status::Ok;
+        audit(site, &user, user.username, "mfa_unbind", "success", context,
+              "oauth:" + provider, now);
+    } catch (const std::exception& error) {
+        result.status = StepUpResult::Status::Internal;
+        result.detail = error.what();
+    }
+    return result;
+}
+
 const std::string& Service::ticket_key_locked() {
     if (!ticket_key_.has_value()) {
         ticket_key_ = secret_box::load_or_create_key(ticket::key_path(config_));
@@ -1589,6 +1684,14 @@ const config::Provider& Service::provider_for(const config::Site& site) const {
     return it->second;
 }
 
+const config::Provider& Service::provider_by_name(std::string_view name) const {
+    const auto it = config_.providers.find(std::string(name));
+    if (it == config_.providers.end()) {
+        throw std::runtime_error("provider " + std::string(name) + " is not configured");
+    }
+    return it->second;
+}
+
 const std::string& Service::external_key_locked() {
     if (!external_key_.has_value()) {
         if (config_.server.data_dir.empty()) {
@@ -1600,15 +1703,43 @@ const std::string& Service::external_key_locked() {
     return *external_key_;
 }
 
-OAuthStartResult Service::begin_external_login(const config::Site& site, std::string_view redirect,
-                                               std::int64_t now) {
+OAuthStartResult Service::begin_external_login(const config::Site& site,
+                                              std::string_view provider_name,
+                                              std::string_view session_id,
+                                              std::string_view redirect,
+                                              std::int64_t now) {
     OAuthStartResult result;
-    if (site.mode != config::SiteMode::ExternalOAuth) {
-        result.detail = "site is not external_oauth";
+    const bool factor = site.mode == config::SiteMode::Mixed;
+    if (!factor && site.mode != config::SiteMode::ExternalOAuth) {
+        result.detail = "site does not support OAuth login";
         return result;
     }
     try {
-        const config::Provider& provider = provider_for(site);
+        const config::Provider* provider = nullptr;
+        store::SessionRecord record;
+        users::User user;
+        if (factor) {
+            if (provider_name.empty()) {
+                result.detail = "no OAuth provider was selected";
+                return result;
+            }
+            if (std::find(site.methods.begin(), site.methods.end(),
+                          "oauth:" + std::string(provider_name)) == site.methods.end()) {
+                result.detail = "the site does not enable this OAuth factor";
+                return result;
+            }
+            if (!load_session_user(site, session_id, now, &record, &user)) {
+                result.detail = "no valid session";
+                return result;
+            }
+            provider = &provider_by_name(provider_name);
+            if (provider->mode != config::ProviderMode::Factor) {
+                result.detail = "the OAuth provider is not configured as a factor";
+                return result;
+            }
+        } else {
+            provider = &provider_for(site);
+        }
         if (config_.server.public_url.empty()) {
             result.detail = "server.public_url is not set";
             return result;
@@ -1617,11 +1748,17 @@ OAuthStartResult Service::begin_external_login(const config::Site& site, std::st
         const std::string verifier = oauth::pkce_verifier();
 
         json::Value pending = json::Value::object();
+        pending.set("mode", json::Value(factor ? "factor" : "external"));
         pending.set("site", json::Value(site.id));
         pending.set("state", json::Value(state));
         pending.set("verifier", json::Value(verifier));
         pending.set("redirect", json::Value(std::string(redirect)));
         pending.set("exp", json::Value(static_cast<double>(now + 10 * 60 * 1000)));
+        if (factor) {
+            pending.set("provider", json::Value(provider->name));
+            pending.set("uid", json::Value(user.id));
+            pending.set("sid", json::Value(crypto::sha256_hex(session_id)));
+        }
 
         std::string sealed;
         {
@@ -1629,7 +1766,7 @@ OAuthStartResult Service::begin_external_login(const config::Site& site, std::st
             sealed = secret_box::seal(external_key_locked(), pending.dump());
         }
 
-        result.url = oauth::authorization_url(provider, oauth::redirect_uri(config_), state,
+        result.url = oauth::authorization_url(*provider, oauth::redirect_uri(config_), state,
                                               oauth::pkce_challenge(verifier));
         result.state_cookie = std::move(sealed);
         result.status = OAuthStartResult::Status::Ok;
@@ -1640,10 +1777,26 @@ OAuthStartResult Service::begin_external_login(const config::Site& site, std::st
     return result;
 }
 
-ExternalLoginResult Service::complete_external_login(std::string_view code, std::string_view state,
-                                                     std::string_view state_cookie,
-                                                     const RequestContext& context,
-                                                     std::int64_t now) {
+std::string Service::external_state_site(std::string_view state_cookie) {
+    if (state_cookie.empty()) {
+        return {};
+    }
+    try {
+        std::string plaintext;
+        {
+            std::lock_guard lock(external_mutex_);
+            plaintext = secret_box::open(external_key_locked(), state_cookie);
+        }
+        const json::Value pending = json::Value::parse(plaintext);
+        return oauth::claim_string(pending, "site");
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+ExternalLoginResult Service::complete_external_login(
+    std::string_view code, std::string_view state, std::string_view state_cookie,
+    std::string_view session_id, const RequestContext& context, std::int64_t now) {
     ExternalLoginResult result;
     if (code.empty() || state.empty() || state_cookie.empty()) {
         result.status = ExternalLoginResult::Status::InvalidRequest;
@@ -1680,6 +1833,7 @@ ExternalLoginResult Service::complete_external_login(std::string_view code, std:
     const std::string site_id = oauth::claim_string(pending, "site");
     const std::string verifier = oauth::claim_string(pending, "verifier");
     const std::string redirect = oauth::claim_string(pending, "redirect");
+    const bool factor = oauth::claim_string(pending, "mode") == "factor";
 
     const config::Site* site = nullptr;
     for (const config::Site& candidate : config_.sites) {
@@ -1688,7 +1842,8 @@ ExternalLoginResult Service::complete_external_login(std::string_view code, std:
             break;
         }
     }
-    if (site == nullptr || site->mode != config::SiteMode::ExternalOAuth) {
+    if (site == nullptr || (factor ? site->mode != config::SiteMode::Mixed
+                                   : site->mode != config::SiteMode::ExternalOAuth)) {
         result.status = ExternalLoginResult::Status::InvalidRequest;
         result.detail = "the OAuth state names an unknown site";
         return result;
@@ -1708,11 +1863,76 @@ ExternalLoginResult Service::complete_external_login(std::string_view code, std:
     result.cookie_name = cookie_name(*site);
 
     try {
-        const config::Provider& provider = provider_for(*site);
+        const config::Provider& provider =
+            factor ? provider_by_name(oauth::claim_string(pending, "provider"))
+                   : provider_for(*site);
+        const std::string method = "oauth:" + provider.name;
+
+        // Load the mixed-site session before redeeming the code so an expired
+        // or revoked session cannot bind an external account.
+        store::SessionRecord record;
+        users::User user;
+        if (factor) {
+            if (!load_session_user(*site, session_id, now, &record, &user) ||
+                !crypto::constant_time_equal(oauth::claim_string(pending, "sid"),
+                                             crypto::sha256_hex(session_id)) ||
+                oauth::claim_string(pending, "uid") != user.id) {
+                result.status = ExternalLoginResult::Status::NoSession;
+                result.detail = "the session that started the OAuth link is gone";
+                return result;
+            }
+            if (!method_enabled(*site, method)) {
+                result.status = ExternalLoginResult::Status::Rejected;
+                result.detail = "the site no longer enables this OAuth factor";
+                return result;
+            }
+        }
+
         const oauth::Tokens tokens =
             oauth::exchange_code(provider, code, oauth::redirect_uri(config_), verifier);
         oauth::Identity identity =
             oauth::identity_from_claims(provider, oauth::fetch_claims(provider, tokens.access_token));
+        if (identity.subject.empty()) {
+            throw oauth::Error("the provider returned no subject");
+        }
+
+        if (factor) {
+            store::SqlUserStore* store = sql_store_for(*site);
+            if (store == nullptr) {
+                result.status = ExternalLoginResult::Status::Internal;
+                result.detail = "the namespace has no writable user store";
+                return result;
+            }
+            const std::optional<store::OAuthIdentity> existing =
+                store->find_oauth_identity(provider.name, identity.subject);
+            if (existing.has_value() && existing->user_id != user.id) {
+                audit(*site, &user, user.username, "mfa_enroll", "failure", context,
+                      "oauth account already bound to another user", now);
+                result.status = ExternalLoginResult::Status::Rejected;
+                result.detail = "this OAuth account is already bound to another user";
+                return result;
+            }
+            if (!existing.has_value()) {
+                store::OAuthIdentity binding;
+                binding.id = crypto::random_token(16);
+                binding.user_id = user.id;
+                binding.provider = provider.name;
+                binding.subject = identity.subject;
+                binding.email = identity.email;
+                binding.linked_at = now;
+                binding.auto_linked = false;
+                store->insert_oauth_identity(binding);
+            }
+
+            const int score = add_factor(*site, session_id, method, record);
+            result.session_id = std::string(session_id);
+            result.username = user.username;
+            result.added_factor = true;
+            result.status = ExternalLoginResult::Status::Ok;
+            audit(*site, &user, user.username, "step_up", "success", context,
+                  method + " (score " + std::to_string(score) + ")", now);
+            return result;
+        }
 
         if (site->match.has_value() && !expression::evaluate(*site->match, identity.claims)) {
             audit(*site, nullptr, identity.username, "login", "denied", context,
@@ -1728,7 +1948,7 @@ ExternalLoginResult Service::complete_external_login(std::string_view code, std:
         new_session.site = site->id;
         new_session.mode = std::string(config::to_string(site->mode));
         new_session.score = 0;  // external_oauth ignores points/thresholds
-        new_session.factors = "oauth:" + provider.name;
+        new_session.factors = method;
         new_session.external_identity = identity.claims.dump();
         new_session.ip = context.ip;
         new_session.user_agent = context.user_agent;
@@ -1737,12 +1957,12 @@ ExternalLoginResult Service::complete_external_login(std::string_view code, std:
         result.session_id = sessions_->issue(new_session, now);
         result.username = identity.username;
         result.status = ExternalLoginResult::Status::Ok;
-        audit(*site, nullptr, identity.username, "login", "success", context,
-              "oauth:" + provider.name, now);
+        audit(*site, nullptr, identity.username, "login", "success", context, method, now);
     } catch (const std::exception& error) {
         result.status = ExternalLoginResult::Status::Internal;
         result.detail = error.what();
-        audit(*site, nullptr, "", "login", "failure", context, error.what(), now);
+        audit(*site, nullptr, "", factor ? "step_up" : "login", "failure", context, error.what(),
+              now);
     }
     return result;
 }

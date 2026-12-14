@@ -458,6 +458,7 @@ struct MfaPageState {
     std::string webauthn_assert_json;
     std::string webauthn_state_cookie;
     bool clear_webauthn_cookie = false;
+    std::vector<std::string> oauth_providers;
     std::string nonce;
 };
 
@@ -482,7 +483,10 @@ std::string mfa_page(const MfaPageState& state) {
             "padding:.6rem;border-radius:6px;word-break:break-all;font-size:.9rem}"
             ".codes{font-family:ui-monospace,monospace;display:grid;grid-template-columns:1fr 1fr;"
             "gap:.25rem 1rem;background:#f3f4f6;padding:.75rem;border-radius:6px}"
-            ".hint{font-size:.8rem;color:#666}.footer{margin-top:1.25rem;font-size:.85rem}";
+            ".hint{font-size:.8rem;color:#666}.footer{margin-top:1.25rem;font-size:.85rem}"
+            "a.button{display:block;text-align:center;margin-top:.75rem;padding:.6rem;"
+            "border-radius:6px;background:#14181d;color:#fff;text-decoration:none;"
+            "font-size:.95rem}";
     html += "</style></head><body><main>";
     html += "<h1>" + html_escape(state.site_id) + " · 二次验证</h1>";
     if (!state.error.empty()) {
@@ -618,12 +622,23 @@ std::string mfa_page(const MfaPageState& state) {
         }
     }
 
+    if (!state.oauth_providers.empty()) {
+        html += "<h2>第三方账号</h2>";
+        html += "<p class=\"hint\">绑定第三方账号后，可以把它作为二次验证方式。</p>";
+        for (const std::string& provider : state.oauth_providers) {
+            html += "<p><a class=\"button\" href=\"/auth/oauth/start?provider=" +
+                    url_encode(provider) + "&rd=" + url_encode(state.rd) +
+                    "\">绑定 " + html_escape(provider) + "</a></p>";
+        }
+    }
+
     const bool any_option = (state.totp_enabled && state.totp_enrolled) ||
                             (state.totp_enabled && !state.totp_enrolled) ||
                             !state.pending_secret.empty() || !state.new_codes.empty() ||
                             (state.recovery_enabled && state.recovery_left > 0) ||
                             (state.recovery_enabled && state.recovery_left == 0) ||
-                            state.email_otp_enabled || state.webauthn_enabled;
+                            state.email_otp_enabled || state.webauthn_enabled ||
+                            !state.oauth_providers.empty();
     if (!any_option) {
         html += "<p class=\"hint\">该站点没有可用的二次验证方式，请联系管理员。</p>";
     }
@@ -651,6 +666,8 @@ struct ManagePageState {
     std::string webauthn_register_json;
     std::string webauthn_state_cookie;
     bool clear_webauthn_cookie = false;
+    std::vector<std::string> oauth_providers;
+    std::vector<auth::OAuthIdentityInfo> oauth_identities;
     std::string nonce;
 };
 
@@ -677,7 +694,10 @@ std::string manage_page(const ManagePageState& state) {
             "display:grid;grid-template-columns:1fr 1fr;gap:.25rem 1rem;background:#f3f4f6;"
             "padding:.75rem;border-radius:6px}.check{display:flex;align-items:center;gap:.4rem;"
             "font-size:.85rem;color:#444;margin-top:.75rem}.footer{margin-top:1.25rem;"
-            "font-size:.85rem;display:flex;gap:1rem}";
+            "font-size:.85rem;display:flex;gap:1rem}"
+            "a.button{display:block;text-align:center;margin-top:.75rem;padding:.6rem;"
+            "border-radius:6px;background:#14181d;color:#fff;text-decoration:none;"
+            "font-size:.95rem}";
     html += "</style></head><body><main>";
     html += "<h1>" + html_escape(state.site_id) + " · 账号管理</h1>";
     html += "<div class=\"meta\">" + html_escape(state.username) + " · 当前积分 " +
@@ -782,6 +802,38 @@ std::string manage_page(const ManagePageState& state) {
                     "autocomplete=\"current-password\" required>"
                     "<button class=\"danger\" type=\"submit\">移除这个通行密钥</button></form>";
         }
+    }
+
+    if (!state.oauth_providers.empty()) {
+        html += "<h2>第三方账号</h2>";
+        html += "<p class=\"hint\">绑定第三方账号后，可以把它作为登录时的二次验证方式。</p>";
+        for (const std::string& provider : state.oauth_providers) {
+            html += "<p><a class=\"button\" href=\"/auth/oauth/start?provider=" +
+                    url_encode(provider) + "&rd=" + url_encode(state.rd) +
+                    "\">绑定 " + html_escape(provider) + "</a></p>";
+        }
+    }
+    for (const auth::OAuthIdentityInfo& identity : state.oauth_identities) {
+        html += "<div class=\"meta\">" + html_escape(identity.provider);
+        if (!identity.email.empty()) {
+            html += " · " + html_escape(identity.email);
+        }
+        html += " · 绑定于 " + html_escape(format_time(identity.linked_at));
+        if (identity.auto_linked) {
+            html += " · 自动关联";
+        }
+        html += "</div>";
+        html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
+                "<input type=\"hidden\" name=\"action\" value=\"oauth_unlink\">"
+                "<input type=\"hidden\" name=\"identity_id\" value=\"" +
+                html_escape(identity.id) + "\">"
+                "<label for=\"oauth-password-" + html_escape(identity.id) +
+                "\">密码</label>"
+                "<input id=\"oauth-password-" + html_escape(identity.id) +
+                "\" name=\"password\" type=\"password\" "
+                "autocomplete=\"current-password\" required>"
+                "<button class=\"danger\" type=\"submit\">解绑 " +
+                html_escape(identity.provider) + "</button></form>";
     }
 
     html += "<div class=\"footer\"><a href=\"" + html_escape(state.rd) +
@@ -1169,6 +1221,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 return "尝试次数过多，请稍后再试";
             case Status::NotConfigured:
                 return "该站点未启用此验证方式";
+            case Status::Ok:
             case Status::NoSession:
             case Status::Internal:
                 break;
@@ -1215,6 +1268,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             state->webauthn_credentials =
                 service_->webauthn_credentials(site, user).size();
         }
+        state->oauth_providers = service_->oauth_factor_providers(site);
     }
 
     http::response<http::string_body> render_mfa(const MfaPageState& state, unsigned version,
@@ -1260,6 +1314,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (state->webauthn_enabled) {
             state->credentials = service_->webauthn_credentials(site, authz.user);
         }
+        state->oauth_providers = service_->oauth_factor_providers(site);
+        state->oauth_identities = service_->oauth_identities(site, authz.user);
     }
 
     http::response<http::string_body> render_manage(const ManagePageState& state,
@@ -1428,6 +1484,17 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
                                   ? "密码错误"
                                   : "无法生成恢复码";
+            }
+        } else if (action == "oauth_unlink") {
+            const auto result = service_->remove_oauth_identity(
+                site, cookie, password, form_field(form, "identity_id").value_or(""),
+                base_context, now);
+            if (result.status == auth::StepUpResult::Status::Ok) {
+                state.notice = "第三方账号已解绑。";
+            } else if (result.status == auth::StepUpResult::Status::Invalid) {
+                state.error = "密码错误或该绑定不存在";
+            } else {
+                state.error = "无法解绑第三方账号";
             }
         } else if (action == "webauthn_begin_register") {
             const auto result = service_->begin_webauthn_registration(
@@ -1850,12 +1917,23 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     http::response<http::string_body> start_external_login(
         const config::Site* site, std::string_view query, unsigned version,
         const http::request<http::string_body>& request) {
-        if (site == nullptr || site->mode != config::SiteMode::ExternalOAuth) {
+        if (site == nullptr ||
+            (site->mode != config::SiteMode::ExternalOAuth &&
+             site->mode != config::SiteMode::Mixed)) {
             return make_response(http::status::not_found, version, "unknown site",
                                  "text/plain; charset=utf-8");
         }
         const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
-        const auto result = service_->begin_external_login(*site, rd, now_ms());
+        std::string provider;
+        std::string session;
+        if (site->mode == config::SiteMode::Mixed) {
+            provider = form_or_query(query, "provider").value_or("");
+            session = session_cookie(*site, request);
+            if (session.empty()) {
+                return redirect_response("/auth/login?rd=" + url_encode(rd), version);
+            }
+        }
+        const auto result = service_->begin_external_login(*site, provider, session, rd, now_ms());
         if (result.status != auth::OAuthStartResult::Status::Ok) {
             return make_response(http::status::bad_gateway, version,
                                  "cannot start external login", "text/plain; charset=utf-8");
@@ -1897,8 +1975,23 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
         const std::string code = form_or_query(query, "code").value_or("");
         const std::string state = form_or_query(query, "state").value_or("");
-        auto result =
-            service_->complete_external_login(code, state, state_cookie, context, now_ms());
+
+        // A mixed-site factor needs the session cookie of the site named by the
+        // sealed state. The callback host may be the shared public URL, so the
+        // state is the only reliable site hint here.
+        std::string existing_session;
+        const std::string state_site = service_->external_state_site(state_cookie);
+        if (!state_site.empty()) {
+            for (const config::Site& candidate : service_->config().sites) {
+                if (candidate.id == state_site) {
+                    existing_session = session_cookie(candidate, request);
+                    break;
+                }
+            }
+        }
+
+        auto result = service_->complete_external_login(code, state, state_cookie,
+                                                        existing_session, context, now_ms());
 
         if (result.status != auth::ExternalLoginResult::Status::Ok) {
             http::status status = http::status::bad_request;
@@ -1908,6 +2001,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 status = http::status::too_many_requests;
             } else if (result.status == auth::ExternalLoginResult::Status::Internal) {
                 status = http::status::bad_gateway;
+            } else if (result.status == auth::ExternalLoginResult::Status::NoSession) {
+                return clear_state(redirect_response("/auth/login", version));
             }
             return clear_state(make_response(status, version, "external login failed",
                                              "text/plain; charset=utf-8"));
@@ -1927,9 +2022,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         auto response = redirect_response(result.redirect, version);
-        response.insert(http::field::set_cookie,
-                        cookie_header(result.cookie_name, result.session_id, "/", std::nullopt,
-                                      secure, true));
+        if (!result.added_factor) {
+            response.insert(http::field::set_cookie,
+                            cookie_header(result.cookie_name, result.session_id, "/",
+                                          std::nullopt, secure, true));
+        }
         add_ticket_cookie(*site, result.session_id, response, secure);
         return clear_state(response);
     }

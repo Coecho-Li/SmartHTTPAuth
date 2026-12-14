@@ -695,9 +695,9 @@ Assertion verify_assertion(std::string_view response_json,
 
     const std::string cose = decode_base64(public_key_b64);
     CoseKey key = parse_cose_key(cose);
-    std::string signed = auth_raw;
-    signed += crypto::sha256(client_raw);
-    if (!verify_signature(key.key.get(), key.algorithm, signed, signature)) {
+    std::string signed_data = auth_raw;
+    signed_data += crypto::sha256(client_raw);
+    if (!verify_signature(key.key.get(), key.algorithm, signed_data, signature)) {
         throw Error("WebAuthn signature verification failed");
     }
 

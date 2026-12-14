@@ -733,6 +733,76 @@ void SqlUserStore::delete_webauthn(std::string_view id) {
     statement->step();
 }
 
+std::optional<OAuthIdentity> SqlUserStore::find_oauth_identity(std::string_view provider,
+                                                              std::string_view subject) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT id, user_id, provider, subject, email, linked_at, auto_linked "
+        "FROM oauth_identities WHERE provider = ? AND subject = ?");
+    statement->bind(1, provider);
+    statement->bind(2, subject);
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    OAuthIdentity identity;
+    identity.id = statement->column_text(0);
+    identity.user_id = statement->column_text(1);
+    identity.provider = statement->column_text(2);
+    identity.subject = statement->column_text(3);
+    if (!statement->column_null(4)) {
+        identity.email = statement->column_text(4);
+    }
+    identity.linked_at = statement->column_int(5);
+    identity.auto_linked = statement->column_int(6) != 0;
+    return identity;
+}
+
+std::vector<OAuthIdentity> SqlUserStore::list_oauth_identities(
+    std::string_view user_id) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT id, user_id, provider, subject, email, linked_at, auto_linked "
+        "FROM oauth_identities WHERE user_id = ? ORDER BY linked_at");
+    statement->bind(1, user_id);
+    std::vector<OAuthIdentity> result;
+    while (statement->step()) {
+        OAuthIdentity identity;
+        identity.id = statement->column_text(0);
+        identity.user_id = statement->column_text(1);
+        identity.provider = statement->column_text(2);
+        identity.subject = statement->column_text(3);
+        if (!statement->column_null(4)) {
+            identity.email = statement->column_text(4);
+        }
+        identity.linked_at = statement->column_int(5);
+        identity.auto_linked = statement->column_int(6) != 0;
+        result.push_back(std::move(identity));
+    }
+    return result;
+}
+
+void SqlUserStore::insert_oauth_identity(const OAuthIdentity& identity) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "INSERT INTO oauth_identities (id, user_id, provider, subject, email, linked_at, "
+        "auto_linked) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    statement->bind(1, identity.id);
+    statement->bind(2, identity.user_id);
+    statement->bind(3, identity.provider);
+    statement->bind(4, identity.subject);
+    statement->bind(5, identity.email);
+    statement->bind(6, identity.linked_at);
+    statement->bind(7, static_cast<std::int64_t>(identity.auto_linked ? 1 : 0));
+    statement->step();
+}
+
+void SqlUserStore::delete_oauth_identity(std::string_view id) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM oauth_identities WHERE id = ?");
+    statement->bind(1, id);
+    statement->step();
+}
+
 std::unique_ptr<SqlUserStore> open_user_store(const config::Namespace& ns) {
     std::unique_ptr<db::Database> database;
     switch (ns.store) {

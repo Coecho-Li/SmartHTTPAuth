@@ -53,6 +53,18 @@ struct WebAuthnCredential {
     std::int64_t last_used_at = 0;
 };
 
+// An OAuth account bound to a local user. Used by mixed sites that list
+// `oauth:<provider>` as a second factor.
+struct OAuthIdentity {
+    std::string id;
+    std::string user_id;
+    std::string provider;
+    std::string subject;
+    std::string email;
+    std::int64_t linked_at = 0;
+    bool auto_linked = false;
+};
+
 // Current user-database schema version. Bumped together with migrations.
 inline constexpr std::int64_t kUserSchemaVersion = 1;
 
@@ -127,6 +139,13 @@ class SqlUserStore final : public users::UserSource {
     void update_webauthn(std::string_view id, std::int64_t sign_count,
                          std::int64_t last_used_at, std::string_view label);
     void delete_webauthn(std::string_view id);
+
+    // OAuth account bindings for mixed-site OAuth factors.
+    std::optional<OAuthIdentity> find_oauth_identity(std::string_view provider,
+                                                     std::string_view subject) const;
+    std::vector<OAuthIdentity> list_oauth_identities(std::string_view user_id) const;
+    void insert_oauth_identity(const OAuthIdentity& identity);
+    void delete_oauth_identity(std::string_view id);
 
    private:
     users::User read_user(db::Statement& statement) const;

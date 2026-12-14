@@ -147,7 +147,7 @@ struct OAuthStartResult {
 // Completes an external_oauth login. The sealed cookie is verified against the
 // `state` query parameter before the code is redeemed.
 struct ExternalLoginResult {
-    enum class Status { Ok, Rejected, InvalidRequest, RateLimited, Internal };
+    enum class Status { Ok, Rejected, InvalidRequest, RateLimited, NoSession, Internal };
     Status status = Status::Internal;
     std::string session_id;
     std::string site_id;
@@ -155,6 +155,18 @@ struct ExternalLoginResult {
     std::string redirect;
     std::string username;
     std::string detail;
+    // True when the callback added an OAuth factor to an existing mixed-site
+    // session instead of creating a new external session.
+    bool added_factor = false;
+};
+
+struct OAuthIdentityInfo {
+    std::string id;
+    std::string provider;
+    std::string subject;
+    std::string email;
+    std::int64_t linked_at = 0;
+    bool auto_linked = false;
 };
 
 struct AuthzResult {
@@ -343,14 +355,42 @@ class Service {
     // External OAuth entry points. `complete_external_login` finds the site
     // from the sealed state cookie, so the callback does not depend on the
     // provider echoing a site identifier.
+    //
+    // `provider_name` selects a mixed site's `oauth:<provider>` method; it is
+    // ignored for external_oauth sites. `session_id` is the existing mixed
+    // site session and is empty for external_oauth.
     OAuthStartResult begin_external_login(const config::Site& site,
+                                          std::string_view provider_name,
+                                          std::string_view session_id,
                                           std::string_view redirect,
                                           std::int64_t now);
     ExternalLoginResult complete_external_login(std::string_view code,
                                                 std::string_view state,
                                                 std::string_view state_cookie,
+                                                std::string_view session_id,
                                                 const RequestContext& context,
                                                 std::int64_t now);
+
+    // Site id named by a sealed OAuth state cookie, or an empty string. The
+    // callback uses this to read the right session cookie before completing a
+    // mixed-site factor.
+    std::string external_state_site(std::string_view state_cookie);
+
+    // OAuth factor providers enabled by a mixed site, without the `oauth:`
+    // prefix.
+    std::vector<std::string> oauth_factor_providers(const config::Site& site) const;
+
+    // Bound OAuth accounts of a user, for the self-service page.
+    std::vector<OAuthIdentityInfo> oauth_identities(const config::Site& site,
+                                                    const users::User& user);
+
+    // Removes a binding after re-checking the password.
+    StepUpResult remove_oauth_identity(const config::Site& site,
+                                       std::string_view session_id,
+                                       std::string_view password,
+                                       std::string_view identity_id,
+                                       const RequestContext& context,
+                                       std::int64_t now);
 
     bool logout(std::string_view session_id);
 
@@ -443,6 +483,9 @@ class Service {
     const std::string& external_key_locked();
 
     const config::Provider& provider_for(const config::Site& site) const;
+
+    // Provider by configuration name, used by mixed-site OAuth factors.
+    const config::Provider& provider_by_name(std::string_view name) const;
 };
 
 // Lowercases a Host header and strips the port.

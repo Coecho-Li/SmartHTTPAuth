@@ -417,7 +417,7 @@ void test_login_flow() {
     sha::auth::Service service(fixture.config, fixture.system);
     const auto& site = service.config().sites.front();
 
-    const auto start = service.begin_external_login(site, "/deep/page?x=1", sha::now_ms());
+    const auto start = service.begin_external_login(site, "", "", "/deep/page?x=1", sha::now_ms());
     check(start.status == sha::auth::OAuthStartResult::Status::Ok, "login starts",
           start.detail);
     check(!start.state_cookie.empty(), "the state cookie is sealed");
@@ -438,7 +438,7 @@ void test_login_flow() {
     context.user_agent = "test";
 
     const auto login = service.complete_external_login(
-        "good-code", state, start.state_cookie, context, sha::now_ms());
+        "good-code", state, start.state_cookie, "", context, sha::now_ms());
     check(login.status == sha::auth::ExternalLoginResult::Status::Ok, "login completes",
           login.detail);
     check(login.site_id == "portal", "the site comes from the sealed state");
@@ -460,12 +460,12 @@ void test_login_flow() {
     // is still valid, but users can only replay what they already have and
     // the provider code is single use. We assert the state check itself.
     const auto wrong_state = service.complete_external_login(
-        "good-code", "other-state", start.state_cookie, context, sha::now_ms());
+        "good-code", "other-state", start.state_cookie, "", context, sha::now_ms());
     check(wrong_state.status == sha::auth::ExternalLoginResult::Status::InvalidRequest,
           "a mismatched state is rejected");
 
     const auto forged = service.complete_external_login("good-code", state, "not-a-cookie",
-                                                        context, sha::now_ms());
+                                                        "", context, sha::now_ms());
     check(forged.status == sha::auth::ExternalLoginResult::Status::InvalidRequest,
           "a forged state cookie is rejected");
 }
@@ -479,14 +479,14 @@ void test_match_denial() {
 
     sha::auth::Service service(fixture.config, fixture.system);
     const auto& site = service.config().sites.front();
-    auto start = service.begin_external_login(site, "/", sha::now_ms());
+    auto start = service.begin_external_login(site, "", "", "/", sha::now_ms());
     const std::string query = start.url.substr(start.url.find('?') + 1);
     const std::string state = query_value(query, "state");
     provider.challenge = query_value(query, "code_challenge");
 
     sha::auth::RequestContext context;
     const auto login = service.complete_external_login(
-        "good-code", state, start.state_cookie, context, sha::now_ms());
+        "good-code", state, start.state_cookie, "", context, sha::now_ms());
     check(login.status == sha::auth::ExternalLoginResult::Status::Rejected,
           "a non-matching identity is rejected", login.detail);
     check(login.session_id.empty(), "no session is issued");
@@ -500,14 +500,14 @@ void test_bad_provider_response() {
 
     sha::auth::Service service(fixture.config, fixture.system);
     const auto& site = service.config().sites.front();
-    auto start = service.begin_external_login(site, "/", sha::now_ms());
+    auto start = service.begin_external_login(site, "", "", "/", sha::now_ms());
     const std::string query = start.url.substr(start.url.find('?') + 1);
     const std::string state = query_value(query, "state");
     provider.challenge = query_value(query, "code_challenge");
 
     sha::auth::RequestContext context;
     const auto login = service.complete_external_login(
-        "good-code", state, start.state_cookie, context, sha::now_ms());
+        "good-code", state, start.state_cookie, "", context, sha::now_ms());
     check(login.status == sha::auth::ExternalLoginResult::Status::Internal,
           "a userinfo document without sub fails", login.detail);
 }
@@ -520,14 +520,14 @@ void test_external_ticket() {
 
     sha::auth::Service service(fixture.config, fixture.system);
     const auto& site = service.config().sites.front();
-    const auto start = service.begin_external_login(site, "/", sha::now_ms());
+    const auto start = service.begin_external_login(site, "", "", "/", sha::now_ms());
     const std::string query = start.url.substr(start.url.find('?') + 1);
     const std::string state = query_value(query, "state");
     provider.challenge = query_value(query, "code_challenge");
 
     sha::auth::RequestContext context;
     const auto login = service.complete_external_login(
-        "good-code", state, start.state_cookie, context, sha::now_ms());
+        "good-code", state, start.state_cookie, "", context, sha::now_ms());
     check(login.status == sha::auth::ExternalLoginResult::Status::Ok,
           "ticket login completes", login.detail);
 
