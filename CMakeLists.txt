@@ -117,6 +117,12 @@ if(SHA_BUILD_TESTS)
 
     add_test(NAME user_cli COMMAND sha_user_cli_test)
 
+    add_executable(sha_system_cli_test tests/system_cli_test.cpp)
+    target_link_libraries(sha_system_cli_test PRIVATE sha_core)
+    target_compile_options(sha_system_cli_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME system_cli COMMAND sha_system_cli_test)
+
     add_executable(sha_policy_test tests/policy_test.cpp)
     target_link_libraries(sha_policy_test PRIVATE sha_core)
     target_compile_options(sha_policy_test PRIVATE -Wall -Wextra -Wpedantic)
