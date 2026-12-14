@@ -464,6 +464,9 @@ class Service {
 
     config::Config config_;
     std::shared_ptr<store::SystemStore> system_;
+    // Argon2 hash verified for unknown users so response timing does not reveal
+    // whether an account exists. Empty when enumeration protection is off.
+    std::string dummy_hash_;
     std::unique_ptr<session::Manager> sessions_;
     std::map<std::string, std::unique_ptr<users::UserSource>> sources_;
     RateLimiter limiter_;

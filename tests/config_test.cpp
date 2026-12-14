@@ -144,7 +144,7 @@ remember = "30d"
 [security]
 password_min_length = 10
 enumeration_protection = false
-rate_limit_backend = "database"
+rate_limit_backend = "memory"
 rate_limit_attempts = 7
 rate_limit_window = "10m"
 
@@ -233,8 +233,8 @@ default = 0
     check(config.session.remember == std::chrono::hours(24 * 30), "remember 30d");
     check(config.security.password_min_length == 10, "password min length");
     check(!config.security.enumeration_protection, "enumeration protection off");
-    check(config.security.rate_limit_backend == sha::config::RateLimitBackend::Database,
-          "rate limit backend database");
+    check(config.security.rate_limit_backend == sha::config::RateLimitBackend::Memory,
+          "rate limit backend memory");
     check(config.security.rate_limit_attempts == 7, "rate limit attempts");
     check(config.audit.retention == std::chrono::hours(24 * 30), "audit retention 30d");
     check(config.points.at("password") == 5, "points password");
@@ -552,6 +552,61 @@ dsn = "/tmp/corp.db"
     expect_error(fixture, "must be a duration", "bad duration");
 }
 
+void test_unsupported_backends() {
+    {
+        Fixture fixture;
+        fixture.write_main(R"toml(
+[session]
+backend = "stateless"
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+        fixture.write_site("blog", kMixedSite);
+        expect_error(fixture, "not implemented", "stateless sessions are refused");
+    }
+    {
+        Fixture fixture;
+        fixture.write_main(R"toml(
+[security]
+rate_limit_backend = "database"
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+        fixture.write_site("blog", kMixedSite);
+        expect_error(fixture, "not implemented", "the shared limiter is refused");
+    }
+    {
+        Fixture fixture;
+        fixture.write_main(R"toml(
+[server]
+public_url = "https://auth.example.com"
+
+[oauth.providers.corp]
+authorize_url = "https://idp.example.com/authorize"
+token_url = "https://idp.example.com/token"
+userinfo_url = "https://idp.example.com/userinfo"
+client_id = "abc"
+allow_auto_link = true
+
+[namespaces.sso]
+type = "external"
+provider = "corp"
+)toml");
+        fixture.write_site("portal", R"toml(
+mode = "external_oauth"
+namespace = "sso"
+match = "email_verified"
+)toml");
+        expect_error(fixture, "not implemented", "automatic account linking is refused");
+    }
+}
+
 void test_bad_log_format() {
     Fixture fixture;
     fixture.write_main(R"toml(
@@ -812,6 +867,7 @@ int main() {
     test_mixed_csv_namespace_rejected();
     test_bad_duration();
     test_bad_log_format();
+    test_unsupported_backends();
     test_missing_policy();
     test_missing_sites_dir();
     test_ticket_settings();

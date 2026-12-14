@@ -168,7 +168,9 @@ void test_login_and_authorize() {
 
 void test_bad_credentials_and_disabled() {
     Fixture fixture;
-    sha::auth::Service service(fixture.make_config(), fixture.system);
+    sha::config::Config config = fixture.make_config();
+    config.security.enumeration_protection = false;
+    sha::auth::Service service(std::move(config), fixture.system);
     const std::int64_t now = 1'700'000'000'000;
 
     const auto wrong = service.login_password(fixture.site(), "alice", "nope",
@@ -194,6 +196,30 @@ void test_bad_credentials_and_disabled() {
     check(service.logout(id), "logout revokes the session");
     const auto after = service.authorize(fixture.site(), id, "/", context("10.0.0.7"), now + 1000);
     check(after.status == sha::auth::AuthzStatus::LoginRequired, "logged out session needs login");
+}
+
+void test_enumeration_protection() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto unknown = service.login_password(fixture.site(), "nobody", "x",
+                                                context("10.0.0.21"), now);
+    check(unknown.status == sha::auth::LoginStatus::InvalidCredentials,
+          "unknown user is rejected generically");
+
+    const auto disabled = service.login_password(fixture.site(), "bob", "bob-secret",
+                                                 context("10.0.0.22"), now);
+    check(disabled.status == sha::auth::LoginStatus::InvalidCredentials,
+          "a disabled user looks like a bad password");
+    check(disabled.detail == "bad password", "the detail does not leak the account state",
+          disabled.detail);
+
+    const auto basic = service.authorize_basic(fixture.site(), "bob", "bob-secret", "/",
+                                               context("10.0.0.23"), now);
+    check(basic.status == sha::auth::AuthzStatus::LoginRequired,
+          "basic auth does not disclose a disabled account");
+    check(basic.detail == "bad password", "basic detail is generic", basic.detail);
 }
 
 void test_acls() {
@@ -528,6 +554,7 @@ void test_audit_file() {
 int main() {
     test_login_and_authorize();
     test_bad_credentials_and_disabled();
+    test_enumeration_protection();
     test_acls();
     test_rate_limit();
     test_host_and_cookie();

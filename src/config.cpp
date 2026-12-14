@@ -319,12 +319,14 @@ void parse_session(const toml::table& root, Config& config, Errors& errors) {
     if (auto backend = get_string(*session, "backend", "session", errors)) {
         if (*backend == "server") {
             config.session.backend = SessionBackend::Server;
-        } else if (*backend == "stateless") {
-            config.session.backend = SessionBackend::Stateless;
-        } else if (*backend == "hybrid") {
-            config.session.backend = SessionBackend::Hybrid;
+        } else if (*backend == "stateless" || *backend == "hybrid") {
+            // The stateless and hybrid models are still design options. Refuse
+            // them instead of silently running server-side sessions.
+            add(errors, "session.backend \"" + *backend +
+                            "\" is not implemented yet; only \"server\" is supported");
         } else {
-            add(errors, "session.backend must be one of: server, stateless, hybrid");
+            add(errors, "session.backend must be one of: server (stateless and hybrid are "
+                        "not implemented yet)");
         }
     }
     if (auto idle = get_duration(*session, "idle", "session", errors)) {
@@ -388,9 +390,13 @@ void parse_security(const toml::table& root, Config& config, Errors& errors) {
         if (*backend == "memory") {
             config.security.rate_limit_backend = RateLimitBackend::Memory;
         } else if (*backend == "database") {
-            config.security.rate_limit_backend = RateLimitBackend::Database;
+            // The shared limiter is planned but not wired up yet. Failing here
+            // is safer than pretending the rate limit is shared across nodes.
+            add(errors, "security.rate_limit_backend \"database\" is not implemented yet; "
+                        "only \"memory\" is supported");
         } else {
-            add(errors, "security.rate_limit_backend must be memory or database");
+            add(errors, "security.rate_limit_backend must be memory (database is not "
+                        "implemented yet)");
         }
     }
     if (auto attempts = get_int(*security, "rate_limit_attempts", "security", errors)) {
@@ -655,6 +661,10 @@ void parse_providers(const toml::table& root, Config& config, Errors& errors) {
         }
         if (auto auto_link = get_bool(*table, "allow_auto_link", where, errors)) {
             provider.auto_link = *auto_link;
+            if (*auto_link) {
+                add(errors, where + ".allow_auto_link is not implemented yet; bind the " +
+                                "account explicitly from /auth/manage");
+            }
         }
         if (auto claim = get_string(*table, "claim_username", where, errors)) {
             provider.claim_username = *claim;

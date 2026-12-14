@@ -186,6 +186,11 @@ Service::Service(config::Config config, std::shared_ptr<store::SystemStore> syst
       sessions_(
           std::make_unique<session::Manager>(system_, session::settings_from(config_.session))),
       limiter_(config_.security.rate_limit_attempts, config_.security.rate_limit_window) {
+    if (config_.security.enumeration_protection) {
+        // One throwaway verification hash makes unknown users as expensive to
+        // test as real ones.
+        dummy_hash_ = crypto::hash_password(crypto::random_token(16));
+    }
     for (const auto& [name, ns] : config_.namespaces) {
         if (ns.type == config::NamespaceType::External) {
             continue;  // no local user table
@@ -316,6 +321,9 @@ LoginResult Service::login_password(const config::Site& site,
     users::UserSource& source = source_for(site.ns);
     const auto found = source.find(username);
     if (!found.has_value()) {
+        if (!dummy_hash_.empty()) {
+            (void)crypto::verify_password(password, dummy_hash_);
+        }
         limiter_.record_failure(key, now);
         audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
         result.status = LoginStatus::InvalidCredentials;
@@ -334,7 +342,14 @@ LoginResult Service::login_password(const config::Site& site,
 
     if (found->disabled) {
         audit(site, &*found, username, "login", "denied", context, "user disabled", now);
-        result.status = LoginStatus::Disabled;
+        if (config_.security.enumeration_protection) {
+            // A disabled account must not stand out from a wrong password.
+            result.status = LoginStatus::InvalidCredentials;
+            result.detail = "bad password";
+        } else {
+            result.status = LoginStatus::Disabled;
+            result.detail = "user disabled";
+        }
         return result;
     }
 
@@ -528,6 +543,9 @@ AuthzResult Service::authorize_basic(const config::Site& site,
     users::UserSource& source = source_for(site.ns);
     const auto found = source.find(username);
     if (!found.has_value()) {
+        if (!dummy_hash_.empty()) {
+            (void)crypto::verify_password(password, dummy_hash_);
+        }
         limiter_.record_failure(key, now);
         audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
         result.detail = "unknown user";
@@ -546,8 +564,12 @@ AuthzResult Service::authorize_basic(const config::Site& site,
 
     if (found->disabled) {
         audit(site, &*found, username, "login", "denied", context, "user disabled", now);
-        result.status = AuthzStatus::Forbidden;
-        result.detail = "user disabled";
+        if (config_.security.enumeration_protection) {
+            result.detail = "bad password";
+        } else {
+            result.status = AuthzStatus::Forbidden;
+            result.detail = "user disabled";
+        }
         return result;
     }
 

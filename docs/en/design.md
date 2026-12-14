@@ -354,7 +354,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 7.4 Passwords
 
-- Argon2id by default; bcrypt / PBKDF2 can be read for migration.
+- Argon2id is the default and only hash produced; Argon2i/Argon2d legacy hashes can be verified and are rehashed after a successful login. bcrypt / PBKDF2 migration is not implemented.
 - Minimum 8 characters, configurable per namespace; no complexity enforcement.
 - Usernames are case-insensitive; display preserves the original form.
 
@@ -362,14 +362,14 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 8.1 Model
 
-- Server-side sessions by default: the cookie holds only a random ID, the session lives in the primary database, with an in-process LRU cache.
-- Optional `stateless` / `hybrid` (configured per site) for special deployments.
+- Server-side sessions are the only implemented model: the cookie holds only a random ID, the session lives in the primary database, with an in-process LRU cache.
+- The designed `stateless` / `hybrid` backends are not implemented; configuring them fails at startup instead of silently falling back to server-side sessions.
 - Cookie: `sha_<sso_group>` (named per site when ungrouped), `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`.
 
 ### 8.2 Durations
 
 - Defaults: 12 hours idle, 7 days absolute; "remember me" is 30 days idle/absolute.
-- Overridable per site.
+- Lifetimes are global (`[session]`) for now; per-site overrides are not implemented.
 - Sliding: `last_seen` is updated on each request, with database writes throttled to at most once per minute.
 - The absolute cap prevents unbounded sliding.
 
@@ -481,7 +481,7 @@ smart-http-auth version
 - Logs: one line per event on stderr, text by default; `server.log_format = "json"` switches to JSON. Access lines carry `request_id`, `method`, `path` (without the query string, so OAuth codes/states never leak), `status`, `duration_ms`, `ip`, and `site`/`ns`/`user` when known; responses also carry `X-Request-Id`. 5xx responses log at `error`, 4xx at `warn`, everything else at `info`. Startup, shutdown and config reloads use the same logger.
 - Metrics: the admin console serves `GET /metrics` on loopback as Prometheus text. It currently exposes `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`, `authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`, `login_total` / `login_failed_total`, `step_up_total` / `step_up_failed_total`, `oauth_{start,ok,failed}_total`, `sessions_{created,revoked}_total`, `sessions_active` and `uptime_seconds`.
 - Audit is written to the system store; with `[audit] file` set, every entry is also appended as one JSON line (ts, event, outcome, user, site, IP, detail) for external collection.
-- HA: put the system store on a shared MySQL/PostgreSQL server (sessions, audit and persistent rate limiting live there) so several instances share login state. Ticket mode, WebAuthn challenges and OAuth state use symmetric keys under `data_dir`; every instance must receive the same `ticket.key` / `webauthn.key` / `oauth.key`, or tickets and callbacks issued by one instance will fail on another. SQLite, in-memory rate limiting and local keys are single-instance only. `/auth/health` is suitable as a readiness probe; the metric counters are process-local and reset on restart.
+- HA: put the system store on a shared MySQL/PostgreSQL server (sessions and audit live there) so several instances share login state; login rate limiting is still process-local and is not shared. Ticket mode, WebAuthn challenges and OAuth state use symmetric keys under `data_dir`; every instance must receive the same `ticket.key` / `webauthn.key` / `oauth.key`, or tickets and callbacks issued by one instance will fail on another. SQLite, in-memory rate limiting and local keys are single-instance only. `/auth/health` is suitable as a readiness probe; the metric counters are process-local and reset on restart.
 
 ## 14. Errors and responses
 
@@ -506,7 +506,7 @@ admin_listen = "127.0.0.1:9091"
 log_format = "text"       # text | json
 
 [session]
-backend = "server"        # server | stateless | hybrid
+backend = "server"        # only server for now; stateless/hybrid are unimplemented
 idle = "12h"
 absolute = "7d"
 remember = "30d"
@@ -514,7 +514,7 @@ remember = "30d"
 [security]
 password_min_length = 8
 enumeration_protection = true
-rate_limit_backend = "memory"
+rate_limit_backend = "memory"   # only memory for now; database is unimplemented
 rate_limit_attempts = 5
 rate_limit_window = "15m"
 
@@ -544,7 +544,7 @@ client_secret_env = "SHA_OAUTH_CORP_SECRET"
 scopes = ["openid", "email", "profile"]
 points = 8
 mode = "factor"           # factor | identity
-allow_auto_link = false
+allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 ```
 
 ## 16. Non-goals
@@ -558,5 +558,9 @@ allow_auto_link = false
 ## 17. TODO / to be confirmed
 
 - `match` supports only a CEL subset; the full CEL language is not implemented.
+- `session.backend` `stateless`/`hybrid` and `security.rate_limit_backend = "database"` are not implemented; configuring them fails at startup.
+- bcrypt / PBKDF2 password migration is not implemented.
+- `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
+- Session lifetimes cannot be overridden per site yet.
 - The njs version compatibility range still needs confirmation.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.

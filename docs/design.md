@@ -354,7 +354,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 7.4 密码
 
-- 默认 Argon2id；可读取 bcrypt / PBKDF2 便于迁移。
+- 默认且唯一支持的密码哈希是 Argon2id；可校验 Argon2i/Argon2d 旧哈希，并在登录成功后按需重哈希。bcrypt / PBKDF2 迁移尚未实现。
 - 最短 8 位，可在命名空间配置；不做复杂度强制。
 - 用户名不区分大小写，显示保留原样。
 
@@ -362,14 +362,14 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 8.1 模型
 
-- 默认服务端会话：Cookie 只存随机 ID，会话存主库，进程内 LRU 缓存。
-- 可选 `stateless` / `hybrid`（按站点配置），用于特殊部署。
+- 当前只实现服务端会话：Cookie 只存随机 ID，会话存主库，进程内 LRU 缓存。
+- 设计中的 `stateless` / `hybrid` 后端尚未实现；配置成这两个值会启动失败，而不是静默退回服务端会话。
 - Cookie：`sha_<sso_group>`（未分组时按站点命名），`HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`。
 
 ### 8.2 时长
 
 - 默认：空闲 12 小时、绝对 7 天；“记住我”空闲/绝对 30 天。
-- 每站点可覆盖。
+- 时长目前是全局配置（`[session]`）；按站点覆盖尚未实现。
 - 滑动：每次请求更新 `last_seen`，写库节流为最多每分钟一次。
 - 绝对上限防止无限滑动。
 
@@ -485,7 +485,7 @@ smart-http-auth version
 - 指标：管理端 `GET /metrics`（仅 loopback，Prometheus 文本）。当前包括 `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`、`authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`、`login_total` / `login_failed_total`、`step_up_total` / `step_up_failed_total`、`oauth_{start,ok,failed}_total`、`sessions_{created,revoked}_total`、`sessions_active`、`uptime_seconds`。
 - 审计写系统库；设置 `[audit] file` 后同时追加 JSON Lines 文件（一行一条，含 ts、event、
   outcome、用户、站点、IP、详情），便于外部收集。
-- HA：把系统库放到共享的 MySQL/PostgreSQL（会话、审计、限速持久化都在那里），即可让多个实例共享登录状态。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
+- HA：把系统库放到共享的 MySQL/PostgreSQL（会话与审计在那里），即可让多个实例共享登录状态；登录限速目前仍是进程内的，不跨实例。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
 
 ## 14. 错误与响应
 
@@ -510,7 +510,7 @@ admin_listen = "127.0.0.1:9091"
 log_format = "text"       # text | json
 
 [session]
-backend = "server"        # server | stateless | hybrid
+backend = "server"        # 目前仅 server；stateless/hybrid 未实现
 idle = "12h"
 absolute = "7d"
 remember = "30d"
@@ -518,7 +518,7 @@ remember = "30d"
 [security]
 password_min_length = 8
 enumeration_protection = true
-rate_limit_backend = "memory"
+rate_limit_backend = "memory"   # 目前仅 memory；database 未实现
 rate_limit_attempts = 5
 rate_limit_window = "15m"
 
@@ -548,7 +548,7 @@ client_secret_env = "SHA_OAUTH_CORP_SECRET"
 scopes = ["openid", "email", "profile"]
 points = 8
 mode = "factor"           # factor | identity
-allow_auto_link = false
+allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 ```
 
 ## 16. 非目标
@@ -562,5 +562,9 @@ allow_auto_link = false
 ## 17. 待办/待确认
 
 - `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
+- `session.backend` 的 `stateless`/`hybrid` 与 `security.rate_limit_backend = "database"` 尚未实现，配置会启动失败。
+- bcrypt / PBKDF2 密码迁移未实现。
+- `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
+- 会话时长暂不支持按站点覆盖。
 - njs 版本兼容范围待确认。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
