@@ -49,10 +49,20 @@ struct Fixture {
 
         std::ofstream out(main, std::ios::binary | std::ios::trunc);
         out << "[server]\ndata_dir = \"" << root.string() << "\"\nlisten = \"unix:"
-            << (root / "auth.sock").string() << "\"\n";
+            << (root / "auth.sock").string() << "\"\n"
+            << "\n[namespaces.corp]\ntype = \"basic\"\ndriver = \"sqlite\"\ndsn = \""
+            << (root / "corp.db").string() << "\"\n";
         out.close();
         if (!out) {
             throw std::runtime_error("cannot write " + main.string());
+        }
+
+        std::ofstream site(root / "sites.d" / "blog.toml", std::ios::binary | std::ios::trunc);
+        site << "mode = \"basic\"\nnamespace = \"corp\"\nhosts = [\"example.com\"]\n"
+             << "\n[policy]\ndefault = 0\n";
+        site.close();
+        if (!site) {
+            throw std::runtime_error("cannot write " + (root / "sites.d" / "blog.toml").string());
         }
     }
 
