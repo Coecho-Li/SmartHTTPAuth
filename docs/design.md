@@ -467,10 +467,10 @@ smart-http-auth --config <file>          # 启动
 smart-http-auth check-config             # 仅校验
 smart-http-auth hash-password            # 从 stdin 读取密码并输出 Argon2id 哈希
 smart-http-auth init-db --namespace corp
-smart-http-auth user add|passwd|disable|enable|list|import
-smart-http-auth user reset-totp
-smart-http-auth session list|revoke
-smart-http-auth key rotate-ticket
+smart-http-auth user add|passwd|email|disable|enable|list|reset-totp
+smart-http-auth session list [--limit N]
+smart-http-auth session revoke --session <id>
+smart-http-auth key rotate-ticket [--force]
 smart-http-auth version
 ```
 
@@ -576,3 +576,4 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
 - 会话时长暂不支持按站点覆盖。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
+- `user import`（把 CSV/TXT 用户导入 SQL 命名空间）未实现。

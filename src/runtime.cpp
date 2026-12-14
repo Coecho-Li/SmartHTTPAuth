@@ -10,14 +10,12 @@
 
 namespace sha::runtime {
 
-namespace {
 std::shared_ptr<store::SystemStore> open_system_store(const config::Config& config) {
     std::error_code error;
     std::filesystem::create_directories(config.server.data_dir, error);
     return store::open_sqlite_system_store(
         (std::filesystem::path(config.server.data_dir) / "system.db").string());
 }
-}  // namespace
 
 Manager::Manager(std::string config_path)
     : path_(std::move(config_path)),

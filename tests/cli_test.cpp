@@ -100,6 +100,34 @@ int main() {
         check(options.email_unverified, "--unverified flag");
     }
 
+    {
+        const auto options = parse_args({"session", "list", "--config", "/tmp/f.toml"});
+        check(options.command == "session", "session command");
+        check(options.subcommand == "list", "session list subcommand");
+        check(options.session_limit == 200, "default session limit");
+        check(parse_args({"session", "list", "--limit", "5"}).session_limit == 5,
+              "--limit value");
+        check_throws([] { parse_args({"session", "list", "--limit", "0"}); },
+                     "an out of range limit throws");
+    }
+    {
+        const auto options = parse_args({"session", "revoke", "--session", "abc"});
+        check(options.subcommand == "revoke", "session revoke subcommand");
+        check(options.session_id == "abc", "--session value");
+    }
+    {
+        const auto options = parse_args({"key", "rotate-ticket", "--force"});
+        check(options.command == "key", "key command");
+        check(options.subcommand == "rotate-ticket", "key rotate-ticket subcommand");
+        check(options.force, "--force flag");
+        check(!parse_args({"key", "rotate-ticket"}).force, "rotation is opt-in");
+    }
+    {
+        const auto options = parse_args({"session"});
+        check(options.command == "session" && options.subcommand.empty(),
+              "session without subcommand parses");
+    }
+
     check_throws([] { parse_args({"--nope"}); }, "unknown option throws");
     check_throws([] { parse_args({"--config"}); }, "missing config value throws");
     check_throws([] { parse_args({"nonsense"}); }, "unknown command throws");

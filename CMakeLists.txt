@@ -66,6 +66,7 @@ add_library(sha_core STATIC
     src/smtp.cpp
     src/store_system.cpp
     src/store_users.cpp
+    src/system_cli.cpp
     src/ticket.cpp
     src/user_cli.cpp
     src/users.cpp

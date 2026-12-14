@@ -9,6 +9,7 @@
 #include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
+#include "system_cli.hpp"
 #include "user_cli.hpp"
 #include "time_util.hpp"
 
@@ -119,6 +120,12 @@ int main(int argc, char** argv) {
 
     if (options.command == "user") {
         return sha::run_user_command(options);
+    }
+    if (options.command == "session") {
+        return sha::run_session_command(options);
+    }
+    if (options.command == "key") {
+        return sha::run_key_command(options);
     }
 
     if (options.command == "run") {

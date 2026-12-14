@@ -13,8 +13,11 @@ struct Options {
     std::string namespace_name;
     std::string username;
     std::string email;
+    std::string session_id;
+    int session_limit = 200;
     std::vector<std::string> groups;
     bool email_unverified = false;
+    bool force = false;
     bool help = false;
     bool version = false;
 };

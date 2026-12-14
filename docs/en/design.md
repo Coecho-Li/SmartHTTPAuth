@@ -470,10 +470,10 @@ smart-http-auth --config <file>          # start the service
 smart-http-auth check-config             # validate only
 smart-http-auth hash-password            # read a password from stdin, print an Argon2id hash
 smart-http-auth init-db --namespace corp
-smart-http-auth user add|passwd|disable|enable|list|import
-smart-http-auth user reset-totp
-smart-http-auth session list|revoke
-smart-http-auth key rotate-ticket
+smart-http-auth user add|passwd|email|disable|enable|list|reset-totp
+smart-http-auth session list [--limit N]
+smart-http-auth session revoke --session <id>
+smart-http-auth key rotate-ticket [--force]
 smart-http-auth version
 ```
 
@@ -575,3 +575,4 @@ allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 - `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
 - Session lifetimes cannot be overridden per site yet.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.
+- `user import` (copy CSV/TXT users into an SQL namespace) is not implemented.

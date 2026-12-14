@@ -176,6 +176,23 @@ int user_passwd(const Options& options) {
     return 0;
 }
 
+int user_reset_totp(const Options& options) {
+    const auto opened = open_namespace(options);
+    if (!opened) {
+        return 1;
+    }
+    if (options.username.empty()) {
+        return usage_error("--username is required");
+    }
+    const auto user = opened->store->find(options.username);
+    if (!user.has_value()) {
+        return fail("user " + users::lowercase_ascii(options.username) + " does not exist");
+    }
+    opened->store->delete_totp(user->id);
+    std::printf("reset TOTP for %s\n", user->username_lower.c_str());
+    return 0;
+}
+
 int user_list(const Options& options) {
     const auto opened = open_namespace(options);
     if (!opened) {
@@ -281,6 +298,9 @@ int run_user_command(const Options& options) {
     }
     if (subcommand == "disable") {
         return user_set_disabled(options, true);
+    }
+    if (subcommand == "reset-totp") {
+        return user_reset_totp(options);
     }
     if (subcommand == "enable") {
         return user_set_disabled(options, false);

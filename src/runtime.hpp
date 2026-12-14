@@ -8,8 +8,13 @@
 
 #include "auth.hpp"
 #include "config.hpp"
+#include "store_system.hpp"
 
 namespace sha::runtime {
+
+// Opens the system store (sessions, audit, rate limits) for a configuration.
+// CLI commands share this so they see exactly what the service sees.
+std::shared_ptr<store::SystemStore> open_system_store(const config::Config& config);
 
 // Owns the live auth::Service so the HTTP layer can swap it on a config
 // reload without rebinding sockets. Requests copy the shared_ptr, so a reload
