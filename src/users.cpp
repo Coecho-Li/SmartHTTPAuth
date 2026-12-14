@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -180,9 +181,17 @@ class FileSource final : public UserSource {
             set_error("cannot stat " + path_ + ": " + error.message());
             return;
         }
+        // Some filesystems only expose whole-second mtimes. An in-place edit
+        // within the same second would otherwise be skipped, so the size is
+        // part of the cheap change check as well.
+        const std::uintmax_t size = std::filesystem::file_size(path_, error);
+        if (error) {
+            set_error("cannot stat " + path_ + ": " + error.message());
+            return;
+        }
         {
             std::shared_lock lock(mutex_);
-            if (mtime == mtime_) {
+            if (mtime == mtime_ && size == size_) {
                 return;
             }
         }
@@ -210,13 +219,23 @@ class FileSource final : public UserSource {
 
         std::error_code error;
         const auto mtime = std::filesystem::last_write_time(path_, error);
+        std::uintmax_t size = 0;
+        if (!error) {
+            size = std::filesystem::file_size(path_, error);
+        }
 
         Loaded loaded = csv_ ? parse_csv_content(content) : parse_txt_content(content);
 
         std::unique_lock lock(mutex_);
         users_ = std::move(loaded.users);
         ordered_ = std::move(loaded.ordered);
-        mtime_ = error ? std::filesystem::file_time_type{} : mtime;
+        if (error) {
+            mtime_ = std::filesystem::file_time_type{};
+            size_ = 0;
+        } else {
+            mtime_ = mtime;
+            size_ = size;
+        }
         last_error_.reset();
     }
 
@@ -366,6 +385,7 @@ class FileSource final : public UserSource {
     std::unordered_map<std::string, User> users_;
     std::vector<User> ordered_;
     std::filesystem::file_time_type mtime_{};
+    std::uintmax_t size_ = 0;
     std::optional<std::string> last_error_;
 };
 

@@ -190,16 +190,18 @@ void test_reload() {
     check(source->find("alice").has_value(), "alice before reload");
     check(!source->find("bob").has_value(), "bob absent before reload");
 
+    // Use fixed, distinct stamps so the test never depends on the filesystem
+    // clock granularity or on how fast the two writes happen.
+    const auto stamp = fs::last_write_time(file);
     write_file(file, "alice:hash1:staff\nbob:hash2\n");
-    const auto now = fs::last_write_time(file);
-    fs::last_write_time(file, now + std::chrono::seconds(5));
+    fs::last_write_time(file, stamp + std::chrono::seconds(5));
     source->reload_if_changed();
 
     check(source->find("bob").has_value(), "bob after reload");
     check(!source->last_error().has_value(), "reload without error");
 
     write_file(file, "alice:hash1\nALICE:hash3\n");
-    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(5));
+    fs::last_write_time(file, stamp + std::chrono::seconds(10));
     source->reload_if_changed();
 
     check(source->last_error().has_value(), "failed reload reports error");
