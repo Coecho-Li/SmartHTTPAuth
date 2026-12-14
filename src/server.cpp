@@ -1257,6 +1257,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
+        response.set("Cache-Control", "no-store");
         return response;
     }
 
@@ -1284,6 +1285,28 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
+        response.set("Cache-Control", "no-store");
+        return response;
+    }
+
+    // Error page for a failed login: same look and headers as the form, and a
+    // fresh copy of the CSRF cookie so a retry in the same tab still works.
+    http::response<http::string_body> login_error(const config::Site& site, const std::string& rd,
+                                                  const std::string& csrf,
+                                                  const std::string& error,
+                                                  http::status status, unsigned version,
+                                                  bool secure) {
+        auto response = make_response(status, version,
+                                      login_page(display_site_id(site), rd, csrf, error,
+                                                 site.mode != config::SiteMode::Basic),
+                                      "text/html; charset=utf-8");
+        response.set(http::field::set_cookie,
+                     cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
+        response.set("Content-Security-Policy",
+                     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+        response.set("X-Frame-Options", "DENY");
+        response.set("Referrer-Policy", "no-referrer");
+        response.set("Cache-Control", "no-store");
         return response;
     }
 
@@ -1496,24 +1519,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 return response;
             }
             case auth::LoginStatus::RateLimited:
-                return make_response(http::status::too_many_requests, version,
-                                     login_page(display_site_id(site), rd, csrf_cookie,
-                                                "尝试次数过多，请稍后再试",
-                                                site.mode != config::SiteMode::Basic),
-                                     "text/html; charset=utf-8");
+                return login_error(site, rd, csrf_cookie, "尝试次数过多，请稍后再试",
+                                   http::status::too_many_requests, version, secure);
             case auth::LoginStatus::Disabled:
-                return make_response(http::status::forbidden, version,
-                                     login_page(display_site_id(site), rd, csrf_cookie,
-                                                "账号已被禁用",
-                                                site.mode != config::SiteMode::Basic),
-                                     "text/html; charset=utf-8");
+                return login_error(site, rd, csrf_cookie, "账号已被禁用",
+                                   http::status::forbidden, version, secure);
             case auth::LoginStatus::InvalidCredentials:
             case auth::LoginStatus::Internal:
-                return make_response(http::status::unauthorized, version,
-                                     login_page(display_site_id(site), rd, csrf_cookie,
-                                                "用户名或密码错误",
-                                                site.mode != config::SiteMode::Basic),
-                                     "text/html; charset=utf-8");
+                return login_error(site, rd, csrf_cookie, "用户名或密码错误",
+                                   http::status::unauthorized, version, secure);
         }
         return make_response(http::status::internal_server_error, version, "internal error",
                              "text/plain; charset=utf-8");
@@ -1605,6 +1619,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                      "publickey-credentials-get=(self), publickey-credentials-create=(self)");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
+        response.set(http::field::cache_control, "no-store");
         return response;
     }
 
@@ -1652,6 +1667,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                      "publickey-credentials-get=(self), publickey-credentials-create=(self)");
         response.set("X-Frame-Options", "DENY");
         response.set("Referrer-Policy", "no-referrer");
+        response.set(http::field::cache_control, "no-store");
         return response;
     }
 

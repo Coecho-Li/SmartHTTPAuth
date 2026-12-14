@@ -481,7 +481,7 @@ smart-http-auth version
 
 - Open redirect prevention: `rd` must be a same-origin path or within the allowlist.
 - CSRF: login/management pages use one-time tokens.
-- CSP, `X-Frame-Options`, `Referrer-Policy`.
+- CSP, `X-Frame-Options`, `Referrer-Policy`; login, step-up, account and reset pages set `Cache-Control: no-store`.
 - Constant-time comparison of signatures and hashes.
 - Rate limiting: by default 5 failures per IP / 15-minute lockout; in-memory counting by default, switchable to the primary database.
 - Audit: login success/failure, factor changes, bindings, sessions, configuration, administrative operations; retained 90 days by default.

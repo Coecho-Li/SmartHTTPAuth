@@ -265,6 +265,8 @@ void test_login_flow() {
     check(!csrf.empty(), "login page sets a csrf cookie");
     check(page.body().find("name=\"csrf\"") != std::string::npos, "form carries the csrf token");
     check(page.body().find("记住我") != std::string::npos, "mixed sites offer remember me");
+    check(header(page, http::field::cache_control) == "no-store",
+          "the login page must not be cached");
 
     // Wrong password.
     const auto wrong = send(
@@ -372,6 +374,8 @@ void test_mfa_flow() {
     const auto mfa = send(target, http::verb::get, "/auth/mfa?rd=%2Fadmin", "",
                           {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
     check(mfa.result() == http::status::ok, "mfa page is served");
+    check(header(mfa, http::field::cache_control) == "no-store",
+          "the mfa page must not be cached");
     check(mfa.body().find("绑定验证器") != std::string::npos, "mfa page offers totp enrollment");
     const std::string mfa_csrf = set_cookie_value(mfa, "sha_csrf");
     check(!mfa_csrf.empty(), "mfa page sets a csrf cookie");
