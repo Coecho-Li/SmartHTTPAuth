@@ -86,7 +86,8 @@ sudo systemctl start smart-http-auth
 - Rotating `totp.key` invalidates every TOTP enrolment; users must re-enrol. If
   TOTP is the only factor that crosses the management-page threshold, users
   may be unable to reach `/auth/manage` to re-enrol; in that case an
-  administrator has to lower the site (or `manage_path`) threshold temporarily.
+  administrator has to relax the site's threshold policy for `manage_path`
+  temporarily.
 - Rotating `webauthn.key` / `oauth.key` only invalidates flows in progress
   (10 minutes), so it is safe at any time.
 
@@ -220,8 +221,9 @@ revoke sessions. Therefore:
   console nor CLI `user passwd`). Disabling a user revokes their sessions on
   the next check. To force "change password = log out":
   - have the user change it on `/auth/manage` with "log out other devices"; or
-  - revoke sessions on the console / with `session revoke`; or
-  - disable and re-enable the user to clear sessions.
+  - revoke sessions on the console / with `session revoke`;
+  - disabling a user revokes all their sessions on the next check; for
+    immediate effect, disable and trigger one request, or revoke each session.
 - `ticket` mode is **stateless**: a ticket is valid until it expires, logout
   only clears the cookie, and password changes/disabling do not affect issued
   tickets. Paths needing immediate revocation must use `auth_request`.
