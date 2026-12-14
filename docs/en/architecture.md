@@ -57,7 +57,7 @@
 | `db` | SOCI wrapper, migrations, connection pool |
 | `audit` / `metrics` / `logging` | Audit, metrics, structured logging |
 | `i18n` | Chinese and English templates and strings |
-| `crypto` | Argon2id, HMAC, random numbers, constant-time comparison |
+| `crypto` | Argon2id hashing, bcrypt/PBKDF2 verification, HMAC, random numbers, constant-time comparison |
 
 ## 3. Process and Concurrency
 

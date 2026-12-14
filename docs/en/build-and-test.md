@@ -95,7 +95,7 @@ docker exec sha-test /opt/sha-tests/run_integration.sh
 
 | Level | Content | Environment |
 |---|---|---|
-| Unit | Config parsing, path normalization, threshold inheritance, CEL, sessions, tickets, Argon2 | CI + container |
+| Unit | Config parsing, path normalization, threshold inheritance, CEL, sessions, tickets, Argon2/bcrypt/PBKDF2 | CI + container |
 | Integration | nginx `auth_request`: basic / mixed / external | container (nginx + this service) |
 | Integration | njs `ticket`: signature verification, expiry, stepping, re-signing | container (nginx + njs) |
 | Database | SQLite | container |

@@ -49,6 +49,15 @@ void print_config_summary(const sha::config::Config& config) {
                     std::string(sha::config::to_string(ns.type)).c_str(),
                     std::string(sha::config::to_string(ns.store)).c_str());
     }
+    const char* system_driver = "sqlite";
+    if (config.system.driver == sha::config::SystemStoreDriver::Mysql) {
+        system_driver = "mysql";
+    } else if (config.system.driver == sha::config::SystemStoreDriver::Postgres) {
+        system_driver = "postgres";
+    }
+    // Never print the DSN itself: it may embed credentials.
+    std::printf("  system:      %s%s\n", system_driver,
+                config.system.dsn.has_value() ? " (custom dsn)" : "");
     std::printf("  providers:   %zu\n", config.providers.size());
     for (const auto& [name, provider] : config.providers) {
         std::printf("    - %-16s %s\n", name.c_str(), provider.issuer.c_str());
