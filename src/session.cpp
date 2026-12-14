@@ -25,8 +25,19 @@ Settings settings_from(const config::SessionSettings& config) {
     return settings;
 }
 
-Manager::Manager(std::shared_ptr<store::SystemStore> store, Settings settings)
-    : store_(std::move(store)), settings_(settings) {}
+Manager::Manager(std::shared_ptr<store::SystemStore> store, Settings settings,
+                 std::map<std::string, Settings> by_site)
+    : store_(std::move(store)), defaults_(settings), by_site_(std::move(by_site)) {}
+
+const Settings& Manager::settings_for(std::string_view site) const {
+    if (!site.empty()) {
+        const auto it = by_site_.find(std::string(site));
+        if (it != by_site_.end()) {
+            return it->second;
+        }
+    }
+    return defaults_;
+}
 
 std::string Manager::issue(const NewSession& session, std::int64_t now) {
     store::SessionRecord record;
@@ -42,7 +53,8 @@ std::string Manager::issue(const NewSession& session, std::int64_t now) {
     record.created_at = now;
     record.last_seen = now;
 
-    const auto absolute = session.remember ? settings_.remember_absolute : settings_.absolute;
+    const Settings& settings = settings_for(session.site);
+    const auto absolute = session.remember ? settings.remember_absolute : settings.absolute;
     record.absolute_exp = now + millis(absolute);
     record.ip = session.ip;
     record.user_agent = session.user_agent;
@@ -64,7 +76,8 @@ Status Manager::validate(std::string_view id, std::int64_t now, store::SessionRe
     std::int64_t checked_at = now;
 
     if (cached != cache_.end() &&
-        now - cached->second.checked_at < millis(settings_.slide_interval)) {
+        now - cached->second.checked_at <
+            millis(settings_for(cached->second.record.site).slide_interval)) {
         record = cached->second.record;
         checked_at = cached->second.checked_at;
         order_.splice(order_.begin(), order_, cached->second.position);
@@ -86,9 +99,13 @@ Status Manager::validate(std::string_view id, std::int64_t now, store::SessionRe
         return Status::Expired;
     }
 
+    const Settings& settings = settings_for(record.site);
     const std::int64_t lifetime = record.absolute_exp - record.created_at;
-    const bool remember = lifetime >= millis(settings_.remember_absolute);
-    const std::int64_t idle = millis(remember ? settings_.remember_idle : settings_.idle);
+    // Classify against the site's normal absolute lifetime, not the global
+    // remember value: a per-site normal cap can be longer than 30 days, and
+    // such sessions must not be mistaken for "remember me".
+    const bool remember = lifetime > millis(settings.absolute);
+    const std::int64_t idle = millis(remember ? settings.remember_idle : settings.idle);
     if (now - record.last_seen >= idle) {
         drop(id);
         return Status::Expired;
@@ -96,7 +113,7 @@ Status Manager::validate(std::string_view id, std::int64_t now, store::SessionRe
 
     // Slide at most once per slide interval; a rejected update means the row
     // was revoked in the meantime.
-    if (now - record.last_seen >= millis(settings_.slide_interval)) {
+    if (now - record.last_seen >= millis(settings.slide_interval)) {
         if (!store_->touch_session(id, now)) {
             drop(id);
             return Status::Revoked;

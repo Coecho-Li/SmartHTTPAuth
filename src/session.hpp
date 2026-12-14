@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -56,7 +57,8 @@ enum class Status {
 // nodes are noticed.
 class Manager {
    public:
-    Manager(std::shared_ptr<store::SystemStore> store, Settings settings);
+    Manager(std::shared_ptr<store::SystemStore> store, Settings settings,
+            std::map<std::string, Settings> by_site = {});
 
     // Creates a row and returns the new session id.
     std::string issue(const NewSession& session, std::int64_t now);
@@ -83,11 +85,13 @@ class Manager {
         std::list<std::string>::iterator position;
     };
 
+    const Settings& settings_for(std::string_view site) const;
     void put(const store::SessionRecord& record, std::int64_t checked_at);
     void drop(std::string_view id);
 
     std::shared_ptr<store::SystemStore> store_;
-    Settings settings_;
+    Settings defaults_;
+    std::map<std::string, Settings> by_site_;
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, CacheEntry> cache_;

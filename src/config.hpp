@@ -22,6 +22,8 @@ enum class RateLimitBackend { Memory, Database };
 enum class SessionBackend { Server, Stateless, Hybrid };
 enum class LogFormat { Text, Json };
 
+struct Config;
+
 std::string_view to_string(SiteMode mode);
 std::string_view to_string(NamespaceType type);
 std::string_view to_string(Enforcement enforcement);
@@ -62,6 +64,23 @@ struct IdentityHeader {
     std::string value;  // template: {user} {groups} {score} {namespace} {mode}
 };
 
+struct SessionSettings {
+    SessionBackend backend = SessionBackend::Server;
+    std::chrono::seconds idle{std::chrono::hours(12)};
+    std::chrono::seconds absolute{std::chrono::hours(24 * 7)};
+    std::chrono::seconds remember{std::chrono::hours(24 * 30)};
+    std::chrono::seconds slide_interval{std::chrono::seconds(60)};
+};
+
+// Per-site lifetime overrides. Unset fields inherit the global [session]
+// values; the site that creates a session decides its stored expiry.
+struct SessionOverrides {
+    std::optional<std::chrono::seconds> idle;
+    std::optional<std::chrono::seconds> absolute;
+    std::optional<std::chrono::seconds> remember;
+    std::optional<std::chrono::seconds> slide_interval;
+};
+
 struct Site {
     std::string id;
     std::string source;  // file the site was loaded from
@@ -76,7 +95,11 @@ struct Site {
     policy::Policy policy;
     std::vector<IdentityHeader> identity_headers;
     std::optional<std::string> match;  // CEL expression, external mode only
+    std::optional<SessionOverrides> session;  // site-local lifetime overrides
 };
+
+// Merges the global [session] table with a site's [session] overrides.
+SessionSettings effective_session(const Config& config, const Site& site);
 
 struct Provider {
     std::string name;
@@ -134,14 +157,6 @@ struct SystemSettings {
     SystemStoreDriver driver = SystemStoreDriver::Sqlite;
     // sqlite path or mysql/postgres DSN. Empty means data_dir/system.db.
     std::optional<std::string> dsn;
-};
-
-struct SessionSettings {
-    SessionBackend backend = SessionBackend::Server;
-    std::chrono::seconds idle{std::chrono::hours(12)};
-    std::chrono::seconds absolute{std::chrono::hours(24 * 7)};
-    std::chrono::seconds remember{std::chrono::hours(24 * 30)};
-    std::chrono::seconds slide_interval{std::chrono::seconds(60)};
 };
 
 struct TicketSettings {

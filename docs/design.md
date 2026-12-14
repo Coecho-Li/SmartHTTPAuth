@@ -138,6 +138,12 @@ allow_groups = ["admins"]
 [["policy.paths::allow_relax"]]
 path = "/public"
 threshold = 0
+
+[session]                                        # 可选：覆盖全局时长
+idle = "5m"
+absolute = "1d"
+remember = "7d"
+slide_interval = "30s"
 ```
 
 ### 4.2 三种模式
@@ -377,7 +383,10 @@ password_env = "SHA_SMTP_PASSWORD"
 ### 8.2 时长
 
 - 默认：空闲 12 小时、绝对 7 天；“记住我”空闲/绝对 30 天。
-- 时长目前是全局配置（`[session]`）；按站点覆盖尚未实现。
+- 站点可在自己的文件里用 `[session]` 覆盖 `idle` / `absolute` / `remember` /
+  `slide_interval`，未写的字段继承全局；`backend` 只能在主配置里设置。
+- 覆盖只影响在该站点创建的会话：绝对过期时间在签发时写入记录，之后不变；共享
+  Cookie 的同一 SSO 组里，其他站点沿用创建站点的时长。
 - 滑动：每次请求更新 `last_seen`，写库节流为最多每分钟一次。
 - 绝对上限防止无限滑动。
 
@@ -585,6 +594,5 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 - `session.backend` 的 `stateless`/`hybrid` 尚未实现，配置会启动失败。
 - bcrypt / PBKDF2 密码迁移未实现。
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
-- 会话时长暂不支持按站点覆盖。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
 - `user import` 只复制用户记录，不迁移 TOTP/WebAuthn 凭据与会话；被复制的 Argon2 哈希原样保留。

@@ -137,6 +137,12 @@ allow_groups = ["admins"]
 [["policy.paths::allow_relax"]]
 path = "/public"
 threshold = 0
+
+[session]                                        # optional lifetime overrides
+idle = "5m"
+absolute = "1d"
+remember = "7d"
+slide_interval = "30s"
 ```
 
 ### 4.2 The three modes
@@ -380,7 +386,12 @@ password_env = "SHA_SMTP_PASSWORD"
 ### 8.2 Durations
 
 - Defaults: 12 hours idle, 7 days absolute; "remember me" is 30 days idle/absolute.
-- Lifetimes are global (`[session]`) for now; per-site overrides are not implemented.
+- A site may override `idle`, `absolute`, `remember` and `slide_interval` in its
+  own `[session]` table; unset fields inherit the global values, and `backend`
+  is global only.
+- Overrides apply to sessions created on that site: the absolute expiry is
+  stored when the session is issued. Other sites in the same SSO group keep the
+  lifetime chosen by the site that created the session.
 - Sliding: `last_seen` is updated on each request, with database writes throttled to at most once per minute.
 - The absolute cap prevents unbounded sliding.
 
@@ -587,6 +598,5 @@ allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 - `session.backend` `stateless`/`hybrid` are not implemented; configuring them fails at startup.
 - bcrypt / PBKDF2 password migration is not implemented.
 - `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
-- Session lifetimes cannot be overridden per site yet.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.
 - `user import` copies user records only; TOTP/WebAuthn credentials and sessions are not migrated, and Argon2 hashes are copied verbatim.

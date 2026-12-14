@@ -342,6 +342,49 @@ default = 0
     expect_error(fixture, "system.driver must be one of", "unknown system driver rejected");
 }
 
+void test_site_session_overrides() {
+    Fixture fixture;
+    fixture.write_main(kBaseMain);
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[session]
+idle = "5m"
+remember = "2d"
+)toml");
+    const auto config = fixture.load();
+    const auto& site = config.sites.front();
+    check(site.session.has_value(), "the site session table is parsed");
+    const auto merged = sha::config::effective_session(config, site);
+    check(merged.idle == std::chrono::minutes(5), "a site overrides idle");
+    check(merged.absolute == config.session.absolute, "an unset field inherits the global value");
+    check(merged.remember == std::chrono::hours(48), "a site overrides remember");
+    check(merged.slide_interval == config.session.slide_interval,
+          "slide interval inherits unless overridden");
+}
+
+void test_site_session_backend_is_global() {
+    Fixture fixture;
+    fixture.write_main(kBaseMain);
+    fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[session]
+backend = "server"
+)toml");
+    expect_error(fixture, "session.backend is global", "a site cannot pick its own backend");
+}
+
 void test_id_defaults_to_file_name() {
     Fixture fixture;
     fixture.write_main(kBaseMain);
@@ -948,6 +991,8 @@ int main() {
     test_system_store_settings();
     test_system_store_needs_dsn();
     test_bad_system_driver();
+    test_site_session_overrides();
+    test_site_session_backend_is_global();
     test_id_defaults_to_file_name();
     test_mode_namespace_mismatch();
     test_missing_points();

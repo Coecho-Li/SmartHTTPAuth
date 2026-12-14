@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -111,6 +112,33 @@ void test_idle_and_absolute_expiry() {
           "remember-me session expires after its absolute lifetime");
 }
 
+void test_per_site_lifetimes() {
+    Fixture fixture;
+    sha::session::Settings blog = fast_settings();
+    sha::session::Settings wiki = fast_settings();
+    wiki.idle = 4min;
+    wiki.absolute = 5min;
+    std::map<std::string, sha::session::Settings> by_site{{"wiki", wiki}};
+    sha::session::Manager manager(fixture.store, blog, by_site);
+    const std::int64_t now = 1'700'000'000'000;
+
+    sha::session::NewSession wiki_session = new_session("alice");
+    wiki_session.site = "wiki";
+    const std::string wiki_id = manager.issue(wiki_session, now);
+    const auto wiki_record = fixture.store->find_session(wiki_id);
+    check(wiki_record.has_value() && wiki_record->absolute_exp == now + 5 * 60'000,
+          "the site lifetime sets the stored absolute expiry");
+
+    const std::string blog_id = manager.issue(new_session("alice"), now);
+    check(manager.validate(wiki_id, now + 3 * 60'000, nullptr) == sha::session::Status::Valid,
+          "the wiki session uses its own idle window");
+    check(manager.validate(wiki_id, now + 6 * 60'000, nullptr) ==
+              sha::session::Status::Expired,
+          "the wiki session expires at its absolute cap");
+    check(manager.validate(blog_id, now + 6 * 60'000, nullptr) == sha::session::Status::Valid,
+          "a session from another site keeps the global lifetime");
+}
+
 void test_revocation() {
     Fixture fixture;
     sha::session::Manager manager(fixture.store, fast_settings());
@@ -203,6 +231,7 @@ void test_missing() {
 int main() {
     test_issue_and_validate();
     test_idle_and_absolute_expiry();
+    test_per_site_lifetimes();
     test_revocation();
     test_sliding();
     test_cache_and_external_revocation();

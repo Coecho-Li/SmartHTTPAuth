@@ -899,6 +899,33 @@ Site parse_site(const toml::table& table, const std::string& file, Errors& error
     if (auto expression = get_string(table, "match", where, errors)) {
         site.match = *expression;
     }
+    if (const toml::table* session = get_table(table, "session", where, errors)) {
+        SessionOverrides overrides;
+        bool any = false;
+        if (session->contains("backend")) {
+            add(errors, where +
+                            ".session.backend is global; set it in the main [session] table");
+        }
+        if (auto idle = get_duration(*session, "idle", where + ".session", errors)) {
+            overrides.idle = *idle;
+            any = true;
+        }
+        if (auto absolute = get_duration(*session, "absolute", where + ".session", errors)) {
+            overrides.absolute = *absolute;
+            any = true;
+        }
+        if (auto remember = get_duration(*session, "remember", where + ".session", errors)) {
+            overrides.remember = *remember;
+            any = true;
+        }
+        if (auto slide = get_duration(*session, "slide_interval", where + ".session", errors)) {
+            overrides.slide_interval = *slide;
+            any = true;
+        }
+        if (any) {
+            site.session = overrides;
+        }
+    }
     if (const toml::table* headers = get_table(table, "identity_headers", where, errors)) {
         for (auto&& [key, node] : *headers) {
             const auto value = node.value<std::string>();
@@ -1177,6 +1204,27 @@ std::string_view to_string(Store store) {
 
 ConfigError::ConfigError(std::vector<std::string> messages)
     : std::runtime_error(join(messages, "\n")), messages_(std::move(messages)) {}
+
+SessionSettings effective_session(const Config& config, const Site& site) {
+    SessionSettings merged = config.session;
+    if (!site.session.has_value()) {
+        return merged;
+    }
+    const SessionOverrides& overrides = *site.session;
+    if (overrides.idle.has_value()) {
+        merged.idle = *overrides.idle;
+    }
+    if (overrides.absolute.has_value()) {
+        merged.absolute = *overrides.absolute;
+    }
+    if (overrides.remember.has_value()) {
+        merged.remember = *overrides.remember;
+    }
+    if (overrides.slide_interval.has_value()) {
+        merged.slide_interval = *overrides.slide_interval;
+    }
+    return merged;
+}
 
 const Site* Config::find_site(std::string_view id) const {
     for (const Site& site : sites) {

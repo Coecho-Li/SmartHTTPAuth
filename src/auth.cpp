@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -24,6 +25,17 @@
 namespace sha::auth {
 
 namespace {
+
+std::map<std::string, session::Settings> site_session_settings(const config::Config& config) {
+    std::map<std::string, session::Settings> settings;
+    for (const config::Site& site : config.sites) {
+        if (site.session.has_value()) {
+            settings[site.id] =
+                session::settings_from(config::effective_session(config, site));
+        }
+    }
+    return settings;
+}
 
 std::string join_groups(const std::vector<std::string>& groups) {
     std::string out;
@@ -197,8 +209,9 @@ std::string normalize_host(std::string_view host) {
 Service::Service(config::Config config, std::shared_ptr<store::SystemStore> system)
     : config_(std::move(config)),
       system_(std::move(system)),
-      sessions_(
-          std::make_unique<session::Manager>(system_, session::settings_from(config_.session))),
+      sessions_(std::make_unique<session::Manager>(system_,
+                                                   session::settings_from(config_.session),
+                                                   site_session_settings(config_))),
       limiter_(config_.security.rate_limit_backend == config::RateLimitBackend::Database
                    ? std::unique_ptr<RateLimiter>(std::make_unique<DatabaseRateLimiter>(
                          *system_, config_.security.rate_limit_attempts,
