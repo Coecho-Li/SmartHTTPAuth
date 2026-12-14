@@ -42,6 +42,7 @@ find_package(Threads REQUIRED)
 add_library(sha_core STATIC
     src/admin.cpp
     src/auth.cpp
+    src/cbor.cpp
     src/cli.cpp
     src/config.cpp
     src/crypto.cpp
@@ -66,6 +67,7 @@ add_library(sha_core STATIC
     src/ticket.cpp
     src/user_cli.cpp
     src/users.cpp
+    src/webauthn.cpp
 )
 
 target_include_directories(sha_core PUBLIC src)
@@ -193,4 +195,10 @@ if(SHA_BUILD_TESTS)
 
     add_test(NAME oauth COMMAND sha_oauth_test)
     set_tests_properties(oauth PROPERTIES TIMEOUT 60)
+
+    add_executable(sha_webauthn_test tests/webauthn_test.cpp)
+    target_link_libraries(sha_webauthn_test PRIVATE sha_core)
+    target_compile_options(sha_webauthn_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME webauthn COMMAND sha_webauthn_test)
 endif()
