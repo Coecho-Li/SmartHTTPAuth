@@ -14,6 +14,7 @@ struct Options {
     std::string username;
     std::string email;
     std::string session_id;
+    std::string from_namespace;
     int session_limit = 200;
     std::vector<std::string> groups;
     bool email_unverified = false;

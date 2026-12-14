@@ -471,11 +471,20 @@ smart-http-auth check-config             # validate only
 smart-http-auth hash-password            # read a password from stdin, print an Argon2id hash
 smart-http-auth init-db --namespace corp
 smart-http-auth user add|passwd|email|disable|enable|list|reset-totp
+smart-http-auth user import --namespace corp --from-namespace legacy [--force]
 smart-http-auth session list [--limit N]
 smart-http-auth session revoke --session <id>
 smart-http-auth key rotate-ticket [--force]
 smart-http-auth version
 ```
+
+`user import` copies the users of `--from-namespace` into the target SQL namespace
+(CSV/TXT/inline sources work too). Usernames that already exist are skipped by
+default; `--force` overwrites the password, groups, mailbox and disabled flag.
+Hashes are copied verbatim and a non-Argon2 hash is reported with a warning:
+those accounts must have their password set again before they can sign in. The
+import never copies TOTP/WebAuthn credentials, sessions or audit rows, and it
+never re-enables a disabled account.
 
 ## 12. Security
 
@@ -575,4 +584,4 @@ allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 - `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
 - Session lifetimes cannot be overridden per site yet.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.
-- `user import` (copy CSV/TXT users into an SQL namespace) is not implemented.
+- `user import` copies user records only; TOTP/WebAuthn credentials and sessions are not migrated, and Argon2 hashes are copied verbatim.

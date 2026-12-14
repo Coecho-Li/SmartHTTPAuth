@@ -468,11 +468,17 @@ smart-http-auth check-config             # 仅校验
 smart-http-auth hash-password            # 从 stdin 读取密码并输出 Argon2id 哈希
 smart-http-auth init-db --namespace corp
 smart-http-auth user add|passwd|email|disable|enable|list|reset-totp
+smart-http-auth user import --namespace corp --from-namespace legacy [--force]
 smart-http-auth session list [--limit N]
 smart-http-auth session revoke --session <id>
 smart-http-auth key rotate-ticket [--force]
 smart-http-auth version
 ```
+
+`user import` 把 `--from-namespace` 的用户复制进目标的 SQL 命名空间（CSV/TXT/inline 也可作
+源）：默认跳过已存在的用户名，`--force` 覆盖密码、组、邮箱与禁用状态；哈希原样复制，非 Argon2
+哈希会逐个警告，这些用户需要重新设置密码才能登录。导入不会复制 TOTP/WebAuthn 凭据、会话或
+审计记录，也不会把已禁用账号重新启用。
 
 ## 12. 安全
 
@@ -576,4 +582,4 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
 - 会话时长暂不支持按站点覆盖。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
-- `user import`（把 CSV/TXT 用户导入 SQL 命名空间）未实现。
+- `user import` 只复制用户记录，不迁移 TOTP/WebAuthn 凭据与会话；被复制的 Argon2 哈希原样保留。

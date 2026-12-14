@@ -6,6 +6,7 @@
 #include "crypto.hpp"
 #include "store_users.hpp"
 #include "time_util.hpp"
+#include "users.hpp"
 
 #include <cstdio>
 #include <exception>
@@ -193,6 +194,78 @@ int user_reset_totp(const Options& options) {
     return 0;
 }
 
+int user_import(const Options& options) {
+    const auto opened = open_namespace(options);
+    if (!opened) {
+        return 1;
+    }
+    if (options.from_namespace.empty()) {
+        return usage_error("--from-namespace is required");
+    }
+    const config::Namespace* source_ns = opened->config.find_namespace(options.from_namespace);
+    if (source_ns == nullptr) {
+        return fail("unknown namespace " + options.from_namespace);
+    }
+    if (source_ns->name == opened->ns->name) {
+        return fail("the source and target namespaces are the same");
+    }
+
+    std::unique_ptr<users::UserSource> source;
+    try {
+        source = users::make_source(*source_ns);
+    } catch (const std::exception& error) {
+        return fail(error.what());
+    }
+
+    const std::int64_t now = now_ms();
+    std::size_t created = 0;
+    std::size_t updated = 0;
+    std::size_t skipped = 0;
+    std::size_t unsupported = 0;
+    for (const users::User& user : source->list()) {
+        if (!crypto::is_supported_hash(user.password_hash)) {
+            ++unsupported;
+        }
+        try {
+            const bool exists = opened->store->find(user.username_lower).has_value();
+            if (exists && !options.force) {
+                ++skipped;
+                continue;
+            }
+            if (!exists) {
+                if (!opened->store->create_user("u-" + crypto::random_token(9), user.username,
+                                                user.password_hash, user.groups, now)) {
+                    ++skipped;
+                    continue;
+                }
+                ++created;
+            } else {
+                opened->store->set_password(user.username_lower, user.password_hash, now);
+                opened->store->set_groups(user.username_lower, user.groups);
+                ++updated;
+            }
+            if (!user.email.empty()) {
+                opened->store->set_email(user.username_lower, user.email, user.email_verified,
+                                         now);
+            }
+            if (user.disabled) {
+                opened->store->set_disabled(user.username_lower, true, now);
+            }
+        } catch (const std::exception& error) {
+            return fail("importing " + user.username_lower + ": " + error.what());
+        }
+    }
+
+    std::printf("imported %zu, updated %zu, skipped %zu\n", created, updated, skipped);
+    if (unsupported != 0) {
+        std::fprintf(stderr,
+                     "warning: %zu imported hash(es) are not Argon2; those users cannot sign in "
+                     "until their password is set again\n",
+                     unsupported);
+    }
+    return 0;
+}
+
 int user_list(const Options& options) {
     const auto opened = open_namespace(options);
     if (!opened) {
@@ -298,6 +371,9 @@ int run_user_command(const Options& options) {
     }
     if (subcommand == "disable") {
         return user_set_disabled(options, true);
+    }
+    if (subcommand == "import") {
+        return user_import(options);
     }
     if (subcommand == "reset-totp") {
         return user_reset_totp(options);

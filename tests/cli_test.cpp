@@ -116,6 +116,12 @@ int main() {
         check(options.session_id == "abc", "--session value");
     }
     {
+        const auto options = parse_args({"user", "import", "-n", "corp", "--from-namespace",
+                                         "legacy"});
+        check(options.subcommand == "import", "user import subcommand");
+        check(options.from_namespace == "legacy", "--from-namespace value");
+    }
+    {
         const auto options = parse_args({"key", "rotate-ticket", "--force"});
         check(options.command == "key", "key command");
         check(options.subcommand == "rotate-ticket", "key rotate-ticket subcommand");

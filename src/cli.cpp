@@ -70,6 +70,10 @@ Options parse_args(const std::vector<std::string>& args) {
             options.session_id = value_of(i, "--session");
             continue;
         }
+        if (arg == "--from-namespace") {
+            options.from_namespace = value_of(i, "--from-namespace");
+            continue;
+        }
         if (arg == "--force") {
             options.force = true;
             continue;
@@ -134,6 +138,7 @@ std::string usage() {
         "  user disable     Disable a user\n"
         "  user enable      Enable a user\n"
         "  user reset-totp  Remove a user's TOTP enrollment\n"
+        "  user import      Copy users from another namespace into a SQL one\n"
         "  session list     List active sessions\n"
         "  session revoke   Revoke one session (--session <id>)\n"
         "  key rotate-ticket  Write a new ticket signing key (--force to replace)\n"
@@ -147,6 +152,7 @@ std::string usage() {
         "  --email <address>       Mailbox for `user email`\n"
         "  --unverified            Keep the mailbox marked unverified\n"
         "  --session <id>          Session id for `session revoke`\n"
+        "  --from-namespace <name> Source namespace for `user import`\n"
         "  --force                 Replace an existing ticket key\n"
         "  --limit <n>             Maximum sessions to list (default 200)\n"
         "  -g, --group <name>      Group to add (repeatable)\n"
