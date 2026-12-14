@@ -480,7 +480,7 @@ smart-http-auth version
 ## 12. Security
 
 - Open redirect prevention: `rd` must be a same-origin path or within the allowlist.
-- CSRF: login/management pages use one-time tokens.
+- CSRF: login, step-up, account and reset forms carry a random token compared with a same-site cookie (double submit); the login token is rotated after a successful sign-in.
 - CSP, `X-Frame-Options`, `Referrer-Policy`; login, step-up, account and reset pages set `Cache-Control: no-store`.
 - Constant-time comparison of signatures and hashes.
 - Rate limiting: by default 5 failures per IP / 15-minute lockout; in-memory counting by default, switchable to the primary database.

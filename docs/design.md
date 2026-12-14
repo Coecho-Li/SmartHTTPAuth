@@ -477,7 +477,7 @@ smart-http-auth version
 ## 12. 安全
 
 - 防开放重定向：`rd` 必须是同源路径或允许列表内。
-- CSRF：登录/管理页面使用一次性 token。
+- CSRF：登录/二次验证/管理/重置表单带随机 token，与同站 Cookie 双提交比对，改密成功后失效。
 - CSP、`X-Frame-Options`、`Referrer-Policy`；登录/二次验证/管理/重置页面带 `Cache-Control: no-store`。
 - 常量时间比较签名与哈希。
 - 限速：默认每 IP 5 次失败 / 15 分钟锁定；默认内存计数，`rate_limit_backend = "database"` 时计数存系统库，多实例共享。
