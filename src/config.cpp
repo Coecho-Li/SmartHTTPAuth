@@ -791,6 +791,31 @@ policy::Policy parse_policy(const toml::table& site_table,
     }
 }
 
+// RFC 7230 token characters, the only bytes allowed in a header name.
+bool header_name_valid(std::string_view name) {
+    if (name.empty()) {
+        return false;
+    }
+    static constexpr std::string_view kExtra = "!#$%&'*+-.^_`|~";
+    for (const char raw : name) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (!std::isalnum(c) && kExtra.find(raw) == std::string_view::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool has_control_chars(std::string_view value) {
+    for (const char raw : value) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (c < 0x20 || c == 0x7f) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Site parse_site(const toml::table& table, const std::string& file, Errors& errors) {
     Site site;
     site.source = file;
@@ -857,7 +882,18 @@ Site parse_site(const toml::table& table, const std::string& file, Errors& error
                                 " must be a string");
                 continue;
             }
-            site.identity_headers.push_back({std::string(key.str()), *value});
+            const std::string name(key.str());
+            if (!header_name_valid(name)) {
+                add(errors, where + ".identity_headers." + name +
+                                " is not a valid HTTP header name");
+                continue;
+            }
+            if (has_control_chars(*value)) {
+                add(errors, where + ".identity_headers." + name +
+                                " must not contain control characters");
+                continue;
+            }
+            site.identity_headers.push_back({name, *value});
         }
     }
 

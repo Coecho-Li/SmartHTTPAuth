@@ -231,6 +231,19 @@ void test_enumeration_protection() {
     check(basic.detail == "bad password", "basic detail is generic", basic.detail);
 }
 
+void test_identity_header_injection() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    sha::users::User user;
+    user.username = "ali\r\nX-Evil: 1";
+    user.groups = {"ops\ninjected"};
+    const auto headers = service.identity_headers(fixture.site(), user, 2);
+    for (const auto& [name, value] : headers) {
+        check(value.find('\r') == std::string::npos && value.find('\n') == std::string::npos,
+              "identity header values cannot inject lines", name + ": " + value);
+    }
+}
+
 void test_sso_shares_sessions() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -587,6 +600,7 @@ int main() {
     test_login_and_authorize();
     test_bad_credentials_and_disabled();
     test_enumeration_protection();
+    test_identity_header_injection();
     test_sso_shares_sessions();
     test_acls();
     test_rate_limit();

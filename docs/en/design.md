@@ -496,7 +496,7 @@ smart-http-auth version
 | 429 | Rate limited |
 | 5xx | Internal error; fail closed |
 
-Identity headers are **not** sent by default; sites may configure the header names and contents.
+Identity headers are **not** sent by default; sites may configure the header names and contents. Names must be RFC 7230 tokens, and substituted user/group values have control characters stripped to prevent header injection.
 
 ## 15. Configuration reference (summary)
 

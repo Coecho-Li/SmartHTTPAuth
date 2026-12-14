@@ -36,6 +36,20 @@ std::string join_groups(const std::vector<std::string>& groups) {
     return out;
 }
 
+// User and group names can come from a database or an OAuth claim. Keep them
+// from splitting or corrupting the identity header they are substituted into.
+std::string strip_control_chars(std::string value) {
+    std::string clean;
+    clean.reserve(value.size());
+    for (const char raw : value) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (c >= 0x20 && c != 0x7f) {
+            clean.push_back(raw);
+        }
+    }
+    return clean;
+}
+
 std::string replace_all(std::string value, std::string_view needle, std::string_view replacement) {
     std::size_t position = 0;
     while ((position = value.find(needle, position)) != std::string::npos) {
@@ -2140,7 +2154,7 @@ std::vector<std::pair<std::string, std::string>> Service::identity_headers(
         value = replace_all(std::move(value), "{score}", std::to_string(score));
         value = replace_all(std::move(value), "{namespace}", namespace_name);
         value = replace_all(std::move(value), "{mode}", mode);
-        headers.emplace_back(header.name, std::move(value));
+        headers.emplace_back(header.name, strip_control_chars(std::move(value)));
     }
     return headers;
 }

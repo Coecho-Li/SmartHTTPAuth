@@ -597,6 +597,41 @@ match = "email_verified"
     }
 }
 
+void test_bad_identity_headers() {
+    {
+        Fixture fixture;
+        fixture.write_main(kBaseMain);
+        fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[identity_headers]
+"Bad Header" = "{user}"
+)toml");
+        expect_error(fixture, "not a valid HTTP header name", "space in header name");
+    }
+    {
+        Fixture fixture;
+        fixture.write_main(kBaseMain);
+        fixture.write_site("blog", R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+
+[identity_headers]
+"X-User" = "a\u0001b"
+)toml");
+        expect_error(fixture, "must not contain control characters", "control in header value");
+    }
+}
+
 void test_bad_log_format() {
     Fixture fixture;
     fixture.write_main(R"toml(
@@ -857,6 +892,7 @@ int main() {
     test_mixed_csv_namespace_rejected();
     test_bad_duration();
     test_bad_log_format();
+    test_bad_identity_headers();
     test_unsupported_settings();
     test_missing_policy();
     test_missing_sites_dir();
