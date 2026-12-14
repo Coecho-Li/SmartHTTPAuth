@@ -46,6 +46,10 @@ Hot reload covers sites, namespaces, `[points]`, `[session]`, `[security]`,
 swapped). It does **not** cover `server.listen`, `server.admin_listen` or a
 site's `listen`; those need a process restart.
 
+SQL user stores are live. CSV/TXT files are checked on every authentication by
+mtime and size, so edits apply without a reload; if a reload fails to parse,
+the previous data stays in use and the next authentication retries.
+
 Three ways to apply changes:
 
 1. Edit files and restart: most reliable, but interrupts in-flight requests.
