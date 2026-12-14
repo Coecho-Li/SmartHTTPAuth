@@ -4,6 +4,7 @@
 #include "crypto.hpp"
 #include "expression.hpp"
 #include "json.hpp"
+#include "metrics.hpp"
 #include "oauth.hpp"
 #include "secret_box.hpp"
 #include "smtp.hpp"
@@ -90,6 +91,73 @@ std::string credential_label(std::string_view label) {
     }
     return text;
 }
+
+// Scopes below read the final status in their destructor, so early returns keep
+// the counters correct without touching every branch.
+struct AuthzMetric {
+    const AuthzStatus& status;
+    ~AuthzMetric() {
+        switch (status) {
+            case AuthzStatus::Allow:
+                metrics::record_authz_allow();
+                break;
+            case AuthzStatus::LoginRequired:
+                metrics::record_authz_login_required();
+                break;
+            case AuthzStatus::Forbidden:
+                metrics::record_authz_forbidden();
+                break;
+            case AuthzStatus::RateLimited:
+                metrics::record_authz_rate_limited();
+                break;
+            case AuthzStatus::BadRequest:
+                metrics::record_authz_bad_request();
+                break;
+        }
+    }
+};
+
+struct LoginMetric {
+    const LoginStatus& status;
+    ~LoginMetric() {
+        if (status == LoginStatus::Ok) {
+            metrics::record_login_ok();
+        } else {
+            metrics::record_login_failed();
+        }
+    }
+};
+
+struct StepUpMetric {
+    const StepUpResult::Status& status;
+    ~StepUpMetric() {
+        if (status == StepUpResult::Status::Ok) {
+            metrics::record_step_up_ok();
+        } else {
+            metrics::record_step_up_failed();
+        }
+    }
+};
+
+struct OAuthStartMetric {
+    const OAuthStartResult::Status& status;
+    ~OAuthStartMetric() {
+        if (status == OAuthStartResult::Status::Ok) {
+            metrics::record_oauth_start();
+        }
+    }
+};
+
+struct OAuthCallbackMetric {
+    const ExternalLoginResult::Status& status;
+    ~OAuthCallbackMetric() {
+        if (status == ExternalLoginResult::Status::Ok) {
+            metrics::record_oauth_ok();
+        } else {
+            metrics::record_oauth_failed();
+        }
+    }
+};
 
 }  // namespace
 
@@ -202,6 +270,7 @@ LoginResult Service::login_password(const config::Site& site,
                                     const RequestContext& context,
                                     std::int64_t now) {
     LoginResult result;
+    LoginMetric login_metric{result.status};
     const std::string key = "login|" + site.id + "|" + context.ip;
     if (limiter_.blocked(key, now)) {
         result.status = LoginStatus::RateLimited;
@@ -251,6 +320,7 @@ LoginResult Service::login_password(const config::Site& site,
     result.session_id = sessions_->issue(new_session, now);
     result.username = found->username;
     result.status = LoginStatus::Ok;
+    metrics::record_session_created();
     audit(site, &*found, username, "login", "success", context, "password", now);
     return result;
 }
@@ -261,6 +331,7 @@ AuthzResult Service::authorize(const config::Site& site,
                                const RequestContext& /*context*/,
                                std::int64_t now) {
     AuthzResult result;
+    AuthzMetric authz_metric{result.status};
     if (session_id.empty()) {
         result.detail = "no session";
         return result;
@@ -411,6 +482,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
                                      const RequestContext& context,
                                      std::int64_t now) {
     AuthzResult result;
+    AuthzMetric authz_metric{result.status};
     const std::string key = "basic|" + site.id + "|" + context.ip;
     if (limiter_.blocked(key, now)) {
         result.status = AuthzStatus::RateLimited;
@@ -571,6 +643,7 @@ StepUpResult Service::step_up_totp(const config::Site& site,
                                    const RequestContext& context,
                                    std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -628,6 +701,7 @@ StepUpResult Service::step_up_recovery(const config::Site& site,
                                        const RequestContext& context,
                                        std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -747,6 +821,7 @@ StepUpResult Service::step_up_email_otp(const config::Site& site,
                                         const RequestContext& context,
                                         std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -849,6 +924,7 @@ StepUpResult Service::confirm_totp_enrollment(const config::Site& site,
                                               const RequestContext& context,
                                               std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -985,6 +1061,7 @@ StepUpResult Service::unbind_totp(const config::Site& site,
                                   const RequestContext& context,
                                   std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -1230,6 +1307,7 @@ StepUpResult Service::finish_webauthn_registration(
     const config::Site& site, std::string_view session_id, std::string_view state_cookie,
     std::string_view response_json, const RequestContext& context, std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -1310,6 +1388,7 @@ StepUpResult Service::finish_webauthn_assertion(
     const config::Site& site, std::string_view session_id, std::string_view state_cookie,
     std::string_view response_json, const RequestContext& context, std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -1412,6 +1491,7 @@ StepUpResult Service::remove_webauthn_credential(
     const config::Site& site, std::string_view session_id, std::string_view password,
     std::string_view credential_row_id, const RequestContext& context, std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -1500,6 +1580,7 @@ StepUpResult Service::remove_oauth_identity(const config::Site& site,
                                              std::string_view identity_id,
                                              const RequestContext& context, std::int64_t now) {
     StepUpResult result;
+    StepUpMetric step_up_metric{result.status};
     store::SessionRecord record;
     users::User user;
     if (!load_session_user(site, session_id, now, &record, &user)) {
@@ -1669,7 +1750,11 @@ bool Service::logout(std::string_view session_id) {
     if (session_id.empty()) {
         return false;
     }
-    return sessions_->revoke(session_id);
+    const bool revoked = sessions_->revoke(session_id);
+    if (revoked) {
+        metrics::record_session_revoked();
+    }
+    return revoked;
 }
 
 const config::Provider& Service::provider_for(const config::Site& site) const {
@@ -1709,6 +1794,7 @@ OAuthStartResult Service::begin_external_login(const config::Site& site,
                                               std::string_view redirect,
                                               std::int64_t now) {
     OAuthStartResult result;
+    OAuthStartMetric oauth_metric{result.status};
     const bool factor = site.mode == config::SiteMode::Mixed;
     if (!factor && site.mode != config::SiteMode::ExternalOAuth) {
         result.detail = "site does not support OAuth login";
@@ -1798,6 +1884,7 @@ ExternalLoginResult Service::complete_external_login(
     std::string_view code, std::string_view state, std::string_view state_cookie,
     std::string_view session_id, const RequestContext& context, std::int64_t now) {
     ExternalLoginResult result;
+    OAuthCallbackMetric oauth_metric{result.status};
     if (code.empty() || state.empty() || state_cookie.empty()) {
         result.status = ExternalLoginResult::Status::InvalidRequest;
         result.detail = "missing code, state or state cookie";
@@ -1957,6 +2044,7 @@ ExternalLoginResult Service::complete_external_login(
         result.session_id = sessions_->issue(new_session, now);
         result.username = identity.username;
         result.status = ExternalLoginResult::Status::Ok;
+        metrics::record_session_created();
         audit(*site, nullptr, identity.username, "login", "success", context, method, now);
     } catch (const std::exception& error) {
         result.status = ExternalLoginResult::Status::Internal;

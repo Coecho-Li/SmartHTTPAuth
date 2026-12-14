@@ -52,6 +52,7 @@ add_library(sha_core STATIC
     src/expression.cpp
     src/http_client.cpp
     src/json.cpp
+    src/metrics.cpp
     src/mfa.cpp
     src/oauth.cpp
     src/otp.cpp

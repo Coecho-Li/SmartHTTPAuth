@@ -185,6 +185,13 @@ void test_pages_and_sessions() {
     check(home.body().find("blog") != std::string::npos, "dashboard lists the site");
     check(home.body().find("总览") != std::string::npos, "dashboard is the overview");
 
+    const auto metrics = send(target, http::verb::get, "/metrics", "");
+    check(metrics.result() == http::status::ok, "metrics answers");
+    check(metrics.body().find("smart_http_auth_up 1") != std::string::npos,
+          "metrics expose the up gauge");
+    check(metrics.body().find("smart_http_auth_sessions_active") != std::string::npos,
+          "metrics expose active sessions");
+
     const auto foreign =
         send(target, http::verb::get, "/", "", {{"Host", "evil.example"}});
     check(foreign.result() == http::status::forbidden, "non-loopback Host is rejected");

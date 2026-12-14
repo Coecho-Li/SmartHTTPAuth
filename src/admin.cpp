@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "crypto.hpp"
+#include "metrics.hpp"
 #include "store_system.hpp"
 #include "store_users.hpp"
 #include "time_util.hpp"
@@ -579,6 +580,7 @@ class Server::Impl::Session : public std::enable_shared_from_this<Server::Impl::
             response = error_page(request_.version(), http::status::internal_server_error,
                                   failure.what());
         }
+        metrics::record_http(static_cast<unsigned>(response.result_int()));
         response_ = std::make_shared<http::response<http::string_body>>(std::move(response));
         http::async_write(socket_, *response_,
                           [self = shared_from_this()](beast::error_code write_error,
@@ -812,6 +814,11 @@ http::response<http::string_body> Server::Impl::handle(
     };
 
     try {
+        if (path == "/metrics" && request.method() == http::verb::get) {
+            return make_response(http::status::ok, version,
+                                 metrics::render(service->system().count_sessions()),
+                                 "text/plain; version=0.0.4; charset=utf-8");
+        }
         if (path == "/" && request.method() == http::verb::get) {
             return page(version, "总览", "", "", dashboard());
         }

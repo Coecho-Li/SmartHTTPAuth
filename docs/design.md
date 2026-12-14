@@ -473,8 +473,9 @@ smart-http-auth version
 ## 13. 可观测性
 
 - 日志：默认文本，可切 JSON；字段含时间、级别、站点、命名空间、用户、请求 ID、结果。
-- 指标（管理端端口）：鉴权总数、按原因失败数、活跃会话、登录成功/失败、票据验证数。
+- 指标：管理端 `GET /metrics`（仅 loopback，Prometheus 文本）。当前包括 `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`、`authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`、`login_total` / `login_failed_total`、`step_up_total` / `step_up_failed_total`、`oauth_{start,ok,failed}_total`、`sessions_{created,revoked}_total`、`sessions_active`、`uptime_seconds`。
 - 审计写主库，可选同时写文件。
+- HA：把系统库放到共享的 MySQL/PostgreSQL（会话、审计、限速持久化都在那里），即可让多个实例共享登录状态。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
 
 ## 14. 错误与响应
 
@@ -549,6 +550,5 @@ allow_auto_link = false
 ## 17. 待办/待确认
 
 - `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
-- 指标与多实例 HA 未实现。
 - njs 版本兼容范围待确认。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。

@@ -2,6 +2,7 @@
 #include "server.hpp"
 
 #include "crypto.hpp"
+#include "metrics.hpp"
 #include "time_util.hpp"
 
 #include <sys/stat.h>
@@ -902,6 +903,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             response_ = make_response(http::status::internal_server_error, request_.version(),
                                       "internal error", "text/plain; charset=utf-8");
         }
+        metrics::record_http(static_cast<unsigned>(response_.result_int()));
         response_.keep_alive(request_.keep_alive());
         response_.prepare_payload();
 
