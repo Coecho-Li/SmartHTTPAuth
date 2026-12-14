@@ -543,8 +543,9 @@ allow_auto_link = false
 
 ## 17. TODO / to be confirmed
 
-- The local MySQL test database `smart_http_auth_test` (user `sha_test`, granted only on that database) now passes; PostgreSQL has already been verified in an isolated schema on `srv-d4-sql`.
-- GitHub Actions runners and secrets.
-- njs version compatibility range.
-- English documentation (`docs/en/`).
-- Admin page details and frontend implementation.
+- The WebAuthn factor is not implemented yet.
+- The OAuth factor inside `mixed` sites (`oauth:corp`) is not implemented yet.
+- `match` supports only a CEL subset; the full CEL language is not implemented.
+- Metrics and multi-instance HA are not implemented.
+- The njs version compatibility range still needs confirmation.
+- The admin console is server-rendered without JavaScript; interaction details can be polished further.

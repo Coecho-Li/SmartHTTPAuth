@@ -546,8 +546,9 @@ allow_auto_link = false
 
 ## 17. 待办/待确认
 
-- MySQL 本地测试库 `smart_http_auth_test`（用户 `sha_test`，仅授权该库）已跑通；PostgreSQL 已在 `srv-d4-sql` 的隔离 schema 中验证。
-- GitHub Actions 运行环境与 secrets。
-- njs 版本兼容范围。
-- 英文版文档（`docs/en/`）。
-- 管理端页面细节与前端实现。
+- WebAuthn 因子尚未实现。
+- `mixed` 站点内的 OAuth 因子（`oauth:corp`）尚未实现。
+- `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
+- 指标与多实例 HA 未实现。
+- njs 版本兼容范围待确认。
+- 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
