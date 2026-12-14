@@ -38,8 +38,8 @@ schema handling as SQLite and MySQL (`schema=` DSN option, parameter binding
 only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
 sessions, users, audit, metrics and a validated raw-config editor. Remaining:
-the full CEL language, the exact njs compatibility range, stateless/hybrid
-session backends, and bcrypt/PBKDF2 password migration.
+the full CEL language, stateless/hybrid session backends, and bcrypt/PBKDF2
+password migration.
 
 ## Documentation
 

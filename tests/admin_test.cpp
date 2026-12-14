@@ -195,6 +195,18 @@ void test_pages_and_sessions() {
     const auto foreign =
         send(target, http::verb::get, "/", "", {{"Host", "evil.example"}});
     check(foreign.result() == http::status::forbidden, "non-loopback Host is rejected");
+    check(home["X-Content-Type-Options"] == "nosniff", "responses disable MIME sniffing");
+
+    // A cross-site form post must not reach the admin API; the same-origin
+    // Origin (as a browser sends it) is fine.
+    const auto cross_site = send(target, http::verb::post, "/reload", "",
+                                 {{"Origin", "http://evil.example"}});
+    check(cross_site.result() == http::status::forbidden,
+          "cross-site POST is rejected");
+    const std::string host = target.host + ":" + target.port;
+    const auto same_site = send(target, http::verb::post, "/reload", "",
+                                {{"Host", host}, {"Origin", "http://" + host}});
+    check(same_site.result() == http::status::ok, "same-origin POST is accepted");
 
     // A live session row: the console must list and revoke it.
     sha::store::SessionRecord record;

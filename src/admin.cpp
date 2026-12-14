@@ -225,6 +225,8 @@ http::response<http::string_body> make_response(http::status status, unsigned ve
     response.set(http::field::content_type, content_type);
     response.set(http::field::server, "smart-http-auth-admin");
     response.set("X-Frame-Options", "DENY");
+    response.set("X-Content-Type-Options", "nosniff");
+    response.set("Referrer-Policy", "no-referrer");
     response.set("Content-Security-Policy",
                  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
     response.set(http::field::cache_control, "no-store");
@@ -794,6 +796,19 @@ http::response<http::string_body> Server::Impl::handle(
     if (!host_allowed(std::string(request[http::field::host]))) {
         return error_page(version, http::status::forbidden,
                           "admin console only answers requests addressed to the loopback host");
+    }
+
+    // The console has no login, so a browser on this machine is the only
+    // thing standing between a visited web page and the admin API. Cross-site
+    // form posts carry an Origin that does not match Host; same-origin posts
+    // and command-line clients (no Origin) are accepted.
+    const std::string origin(request["Origin"]);
+    if (request.method() == http::verb::post && !origin.empty()) {
+        const std::string expected = "http://" + std::string(request[http::field::host]);
+        if (origin != expected) {
+            return error_page(version, http::status::forbidden,
+                              "cross-site form submissions are refused");
+        }
     }
 
     const std::string target(request.target());

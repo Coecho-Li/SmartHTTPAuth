@@ -435,6 +435,7 @@ freshness = "24h"    # 因子新鲜度上限；超时后需重新 step-up
   规范化路径、比阈值与 ACL；通过则写 `$sha_user` 等变量并放行。
 - 滑动：njs 在剩余时间不足一半时重签新票据，由 header filter 发 `Set-Cookie`；续签不会延长 `abs`/`fexp`。
 - 密钥/策略通过文件 mtime 自动感知，无需重启；挂载 njs 脚本的改动仍需 `nginx -s reload`。
+- 兼容范围：njs >= 0.7.9（Debian bookworm/trixie），不依赖引擎扩展；`contrib/njs/test/` 下的脚本用 `njs` CLI 覆盖验签、策略、续签与路径规范化。
 - **已知代价**：改密/禁用/登出不能立即吊销已发出的票据；需要即时吊销的站点请用 `auth_request`。
 
 ## 11. 管理端与 CLI
@@ -447,9 +448,9 @@ freshness = "24h"    # 因子新鲜度上限；超时后需重新 step-up
   审计（最近 200 条）、配置（列出主配置与 `sites.d/*.toml`，原文编辑）。
 - 配置编辑：原始 TOML → 沙箱目录中整份加载校验（含兄弟站点文件的重复检查）→ 原子写（保留权限）→
   热加载；校验失败不写，重新加载失败时旧配置继续运行并在页面上报错。只允许编辑主配置和 `sites.d/*.toml`。
-- 热加载：替换运行中的服务（配置、命名空间连接、限速计数），会话/审计在系统库中不受影响；
+- 热加载：替换运行中的服务（配置、命名空间连接；内存限速计数随旧实例丢弃，数据库限速计数保留），会话/审计在系统库中不受影响；
   `listen` / `admin_listen` 的改动需要重启进程。
-- 安全措施：仅绑定本机、Host 头校验；若配置为非 loopback，启动时打印显著警告并写审计。
+- 安全措施：仅绑定本机、Host 头校验；POST 带 `Origin` 时必须与 `Host` 同源（阻断本机浏览器里的跨站表单），响应带 `X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer` 与严格 CSP；若配置为非 loopback，启动时打印显著警告并写审计。
 
 ### 11.2 CLI
 
@@ -566,5 +567,4 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 - bcrypt / PBKDF2 密码迁移未实现。
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
 - 会话时长暂不支持按站点覆盖。
-- njs 版本兼容范围待确认。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。

@@ -435,6 +435,7 @@ freshness = "24h"    # factor freshness cap; step up again after it expires
   normalize the path, compare thresholds and ACLs; on success it writes variables such as `$sha_user` and allows the request.
 - Sliding: njs re-signs a new ticket when less than half of the remaining time is left, sent as `Set-Cookie` by a header filter; renewal does not extend `abs`/`fexp`.
 - Keys/policies are picked up automatically via file mtime, with no restart needed; changes to the mounted njs script still require `nginx -s reload`.
+- Compatibility: njs >= 0.7.9 (Debian bookworm/trixie), with no engine-specific extensions; the script under `contrib/njs/test/` exercises verification, policy, renewal and path normalization with the `njs` CLI.
 - **Known cost**: password changes/disabling/logout cannot immediately revoke tickets already issued; sites that need immediate revocation should use `auth_request`.
 
 ## 11. Admin console and CLI
@@ -447,9 +448,9 @@ freshness = "24h"    # factor freshness cap; step up again after it expires
   audit (last 200 entries), configuration (list the main configuration and `sites.d/*.toml`, raw editing).
 - Configuration editing: raw TOML → load and validate the whole set in a sandbox directory (including duplicate checks across sibling site files) → atomic write (preserving permissions) →
   hot reload; a failed validation writes nothing, and if the reload fails the old configuration keeps running with the error reported on the page. Only the main configuration and `sites.d/*.toml` may be edited.
-- Hot reload: replaces the running service (configuration, namespace connections, rate-limit counters); sessions/audit in the system database are unaffected;
+- Hot reload: replaces the running service (configuration, namespace connections; in-memory rate-limit counters are dropped with the old instance, database counters survive); sessions/audit in the system database are unaffected;
   changes to `listen` / `admin_listen` require a process restart.
-- Security measures: bind to localhost only, Host header validation; if configured for a non-loopback address, print a prominent warning at startup and write an audit entry.
+- Security measures: bind to localhost only and validate the Host header; a POST carrying an `Origin` header must match `Host` (blocking cross-site forms from a local browser), and responses set `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and a strict CSP; if configured for a non-loopback address, print a prominent warning at startup and write an audit entry.
 
 ### 11.2 CLI
 
@@ -562,5 +563,4 @@ allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 - bcrypt / PBKDF2 password migration is not implemented.
 - `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
 - Session lifetimes cannot be overridden per site yet.
-- The njs version compatibility range still needs confirmation.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.

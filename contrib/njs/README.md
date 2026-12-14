@@ -33,6 +33,20 @@ variable, declared with `env SHA_TICKET_DIR;` in the main context):
 The script reloads both files when their mtime changes, so new policies need
 no nginx reload; replacing the script itself still needs `nginx -s reload`.
 
+## Compatibility
+
+The script uses only `fs`, `crypto`, `Buffer` and standard string/JSON APIs
+that njs has provided since 0.4.4, and no engine-specific extensions. It is
+tested with the njs CLI shipped by Debian bookworm (0.7.9) and trixie (0.8.9);
+the 0.9/1.0 releases, including the QuickJS engine, implement the same APIs,
+so the supported range is njs >= 0.7.9.
+
+Run the behaviour tests with the `njs` CLI (no nginx required):
+
+```sh
+njs contrib/njs/test/smart-http-auth.test.js
+```
+
 ## Behaviour
 
 - Missing/invalid/expired ticket → 401. ACL denial → 403. Malformed path → 400.
