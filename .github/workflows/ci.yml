@@ -70,21 +70,5 @@ jobs:
           name: smart-http-auth-debian-trixie
           path: |
             build/smart-http-auth
-            build/sha_cli_test
-            build/sha_policy_test
-            build/sha_config_test
-            build/sha_crypto_test
-            build/sha_users_test
-            build/sha_store_test
-            build/sha_session_test
-            build/sha_auth_test
-            build/sha_server_test
-            build/sha_otp_test
-            build/sha_secret_box_test
-            build/sha_mfa_test
-            build/sha_ticket_test
-            build/sha_smtp_test
-            build/sha_runtime_test
-            build/sha_admin_test
-            build/sha_oauth_test
+            build/sha_*_test
           if-no-files-found: error
