@@ -209,6 +209,9 @@ int user_import(const Options& options) {
     if (source_ns->name == opened->ns->name) {
         return fail("the source and target namespaces are the same");
     }
+    if (source_ns->type == config::NamespaceType::External) {
+        return fail("namespace " + source_ns->name + " has no local users to import");
+    }
 
     std::unique_ptr<users::UserSource> source;
     try {
