@@ -5,6 +5,7 @@
 
 #include "auth.hpp"
 #include "crypto.hpp"
+#include "log.hpp"
 #include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
@@ -145,8 +146,9 @@ int main(int argc, char** argv) {
                 admin = std::make_unique<sha::admin::Server>(
                     manager, *config.server.admin_listen);
                 admin_worker = std::thread([&admin] { admin->run(); });
-                std::fprintf(stderr, "admin console: http://%s/ (no authentication)\n",
-                             admin->bound().c_str());
+                sha::log::write(sha::log::Level::Info, "admin console listening",
+                                {{"url", "http://" + admin->bound() + "/"},
+                                 {"authentication", "none"}});
             }
 
             std::thread worker([&] { server.run(); });
@@ -165,13 +167,17 @@ int main(int argc, char** argv) {
                         const auto service = manager.service();
                         service->sessions().purge(now);
                         service->login_limiter().purge(now);
+                        service->system().prune_audit(
+                            now - sha::to_ms(service->config().audit.retention));
                         next = now_point + 5min;
                     }
                 }
             });
 
-            std::fprintf(stderr, "smart-http-auth %s listening on %s (%zu site(s))\n", SHA_VERSION,
-                         config.server.listen.c_str(), config.sites.size());
+            sha::log::write(sha::log::Level::Info, "listening",
+                            {{"listen", config.server.listen},
+                             {"sites", std::to_string(config.sites.size())},
+                             {"version", SHA_VERSION}});
 
             int received = 0;
             sigwait(&signals, &received);
@@ -184,7 +190,8 @@ int main(int argc, char** argv) {
             worker.join();
             janitor.request_stop();
 
-            std::fprintf(stderr, "smart-http-auth stopped (signal %d)\n", received);
+            sha::log::write(sha::log::Level::Info, "stopped",
+                            {{"signal", std::to_string(received)}});
             return 0;
         } catch (const sha::config::ConfigError& error) {
             std::fprintf(stderr, "configuration is invalid (%s):\n", options.config.c_str());

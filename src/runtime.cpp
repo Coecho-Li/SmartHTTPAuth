@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "log.hpp"
 #include "store_system.hpp"
 
 namespace sha::runtime {
@@ -33,6 +34,8 @@ std::shared_ptr<auth::Service> Manager::service() const {
 }
 
 std::shared_ptr<auth::Service> Manager::build(const config::Config& config) {
+    log::configure(config.server.log_format == config::LogFormat::Json ? log::Format::Json
+                                                                       : log::Format::Text);
     auto system = open_system_store(config);
     auto service = std::make_shared<auth::Service>(config, system);
 
@@ -65,16 +68,21 @@ bool Manager::reload(std::string* error) {
             }
             *error = joined;
         }
+        log::write(log::Level::Warn, "configuration reload failed",
+                   {{"error", error == nullptr ? std::string() : *error}});
         return false;
     } catch (const std::exception& failure) {
         if (error != nullptr) {
             *error = failure.what();
         }
+        log::write(log::Level::Warn, "configuration reload failed",
+                   {{"error", error == nullptr ? std::string() : *error}});
         return false;
     }
 
     std::lock_guard lock(mutex_);
     service_ = std::move(replacement);
+    log::write(log::Level::Info, "configuration reloaded");
     return true;
 }
 

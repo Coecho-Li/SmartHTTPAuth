@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -474,6 +475,11 @@ class Service {
     std::optional<std::string> ticket_key_;
     std::mutex external_mutex_;
     std::optional<std::string> external_key_;
+
+    // Optional JSON-lines audit copy (`[audit] file`). Writes are serialized
+    // because the admin console and the listener share the service.
+    std::mutex audit_mutex_;
+    std::ofstream audit_file_;
 
     // Loads (or creates) the ticket signing key; callers hold ticket_mutex_.
     const std::string& ticket_key_locked();

@@ -16,6 +16,10 @@ admin_listen = "127.0.0.1:9091"
 # 运行数据目录：会话库、票据密钥、导出的策略文件。
 data_dir = "/var/lib/smart-http-auth"
 
+# stderr log encoding: readable text or one JSON object per line.
+# stderr 日志格式：可读文本，或每行一个 JSON 对象。
+log_format = "text"       # text | json
+
 # Absolute base URL users reach this service at. Required by external_oauth:
 # the provider compares redirect_uri byte for byte.
 # 用户访问本服务的绝对基地址；external_oauth 必需（provider 逐字节比对 redirect_uri）。
@@ -44,7 +48,10 @@ rate_limit_attempts = 5
 rate_limit_window = "15m"
 
 [audit]
-retention = "90d"
+retention = "90d"        # entries older than this are pruned / 过期审计会被清理
+# Optional JSON Lines copy of the audit trail, written next to the system store.
+# 可选的审计 JSON Lines 文件，与系统库同时写入。
+# file = "/var/log/smart-http-auth/audit.jsonl"
 
 # Every factor and provider used by a site must have an explicit score.
 # No defaults: a missing value is a startup error.

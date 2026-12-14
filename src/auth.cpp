@@ -196,6 +196,12 @@ Service::Service(config::Config config, std::shared_ptr<store::SystemStore> syst
             throw std::runtime_error("namespace " + name + ": " + error.what());
         }
     }
+    if (config_.audit.file.has_value()) {
+        audit_file_.open(*config_.audit.file, std::ios::app);
+        if (!audit_file_) {
+            throw std::runtime_error("cannot open audit.file " + *config_.audit.file);
+        }
+    }
 }
 
 users::UserSource& Service::source_for(std::string_view ns) {
@@ -261,6 +267,35 @@ void Service::audit(const config::Site& site,
         system_->append_audit(entry);
     } catch (const std::exception&) {
         // Auditing must never take the service down.
+    }
+    if (audit_file_.is_open()) {
+        json::Value line = json::Value::object();
+        line.set("ts", json::Value(static_cast<double>(entry.ts)));
+        line.set("event", json::Value(entry.event));
+        if (!entry.site.empty()) {
+            line.set("site", json::Value(entry.site));
+        }
+        if (!entry.ns.empty()) {
+            line.set("ns", json::Value(entry.ns));
+        }
+        if (!entry.user_id.empty()) {
+            line.set("user_id", json::Value(entry.user_id));
+        }
+        if (!entry.username.empty()) {
+            line.set("username", json::Value(entry.username));
+        }
+        line.set("outcome", json::Value(entry.outcome));
+        if (!entry.ip.empty()) {
+            line.set("ip", json::Value(entry.ip));
+        }
+        if (!entry.detail.empty()) {
+            line.set("detail", json::Value(entry.detail));
+        }
+        const std::lock_guard lock(audit_mutex_);
+        if (audit_file_) {
+            audit_file_ << line.dump() << '\n';
+            audit_file_.flush();
+        }
     }
 }
 

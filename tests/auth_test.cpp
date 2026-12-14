@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -497,6 +498,33 @@ void test_host_and_cookie() {
 
 }  // namespace
 
+void test_audit_file() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    const std::string path = (fixture.root / "audit.jsonl").string();
+    config.audit.file = path;
+    sha::auth::Service service(std::move(config), fixture.system);
+
+    const auto login = service.login_password(fixture.site(), "alice", "wrong-secret",
+                                              context("10.0.0.9"), 1'700'000'000'000);
+    check(login.status == sha::auth::LoginStatus::InvalidCredentials,
+          "a wrong password fails before auditing");
+
+    std::ifstream file(path);
+    check(file.is_open(), "the audit file is created", path);
+    std::string line;
+    std::getline(file, line);
+    check(!line.empty(), "the audit file has a JSON line");
+    check(line.find("\"event\":\"login\"") != std::string::npos,
+          "the audit line names the event", line);
+    check(line.find("\"outcome\":\"failure\"") != std::string::npos,
+          "the audit line records the outcome", line);
+    check(line.find("\"username\":\"Alice\"") != std::string::npos,
+          "the audit line records the user", line);
+    check(line.find("\"site\":\"blog\"") != std::string::npos,
+          "the audit line records the site", line);
+}
+
 int main() {
     test_login_and_authorize();
     test_bad_credentials_and_disabled();
@@ -506,6 +534,7 @@ int main() {
     test_step_up();
     test_email_otp();
     test_password_change_and_unbind();
+    test_audit_file();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

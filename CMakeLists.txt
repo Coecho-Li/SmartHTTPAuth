@@ -52,6 +52,7 @@ add_library(sha_core STATIC
     src/expression.cpp
     src/http_client.cpp
     src/json.cpp
+    src/log.cpp
     src/metrics.cpp
     src/mfa.cpp
     src/oauth.cpp
@@ -110,6 +111,12 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_expression_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME expression COMMAND sha_expression_test)
+
+    add_executable(sha_log_test tests/log_test.cpp)
+    target_link_libraries(sha_log_test PRIVATE sha_core)
+    target_compile_options(sha_log_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME log COMMAND sha_log_test)
 
     add_executable(sha_config_test tests/config_test.cpp)
     target_link_libraries(sha_config_test PRIVATE sha_core)

@@ -478,9 +478,13 @@ smart-http-auth version
 
 ## 13. 可观测性
 
-- 日志：默认文本，可切 JSON；字段含时间、级别、站点、命名空间、用户、请求 ID、结果。
+- 日志：单行写 stderr，默认文本，`server.log_format = "json"` 可切 JSON。访问日志字段：
+  `request_id`、`method`、`path`（不含 query，避免泄漏 OAuth code/state）、`status`、
+  `duration_ms`、`ip`、`site`、`ns`、`user`（适用时）；响应同时带 `X-Request-Id`。
+  5xx 记 `error`，4xx 记 `warn`，其余 `info`。配置重载和启动/停止也走同一日志器。
 - 指标：管理端 `GET /metrics`（仅 loopback，Prometheus 文本）。当前包括 `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`、`authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`、`login_total` / `login_failed_total`、`step_up_total` / `step_up_failed_total`、`oauth_{start,ok,failed}_total`、`sessions_{created,revoked}_total`、`sessions_active`、`uptime_seconds`。
-- 审计写主库，可选同时写文件。
+- 审计写系统库；设置 `[audit] file` 后同时追加 JSON Lines 文件（一行一条，含 ts、event、
+  outcome、用户、站点、IP、详情），便于外部收集。
 - HA：把系统库放到共享的 MySQL/PostgreSQL（会话、审计、限速持久化都在那里），即可让多个实例共享登录状态。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
 
 ## 14. 错误与响应
@@ -503,6 +507,7 @@ smart-http-auth version
 [server]
 listen = "unix:/run/smart-http-auth/auth.sock"
 admin_listen = "127.0.0.1:9091"
+log_format = "text"       # text | json
 
 [session]
 backend = "server"        # server | stateless | hybrid
@@ -519,6 +524,7 @@ rate_limit_window = "15m"
 
 [audit]
 retention = "90d"
+# file = "/var/log/smart-http-auth/audit.jsonl"   # 可选，JSON Lines
 
 [points]
 password = 5

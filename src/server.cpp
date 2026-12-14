@@ -2,6 +2,7 @@
 #include "server.hpp"
 
 #include "crypto.hpp"
+#include "log.hpp"
 #include "metrics.hpp"
 #include "time_util.hpp"
 
@@ -896,14 +897,30 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         request_ = parser_->release();
+        request_started_ = now_ms();
+        request_id_ = crypto::random_token(8);
+        request_site_.clear();
+        request_ns_.clear();
+        request_user_.clear();
+        request_path_.clear();
+        request_ip_.clear();
         try {
             response_ = handle(request_);
-        } catch (const std::exception&) {
+        } catch (const std::exception& failure) {
             // A bug or a database failure must not take the whole service down.
             response_ = make_response(http::status::internal_server_error, request_.version(),
                                       "internal error", "text/plain; charset=utf-8");
+            log::write(log::Level::Error, "request failed",
+                       {{"request_id", request_id_},
+                        {"method", std::string(request_.method_string())},
+                        {"path", request_path_},
+                        {"error", failure.what()}});
+        }
+        if (!request_id_.empty()) {
+            response_.set("X-Request-Id", request_id_);
         }
         metrics::record_http(static_cast<unsigned>(response_.result_int()));
+        log_access();
         response_.keep_alive(request_.keep_alive());
         response_.prepare_payload();
 
@@ -912,6 +929,31 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                                             std::size_t) {
                               self->on_write(write_error);
                           });
+    }
+
+    void log_access() {
+        const int status = response_.result_int();
+        const log::Level level = status >= 500   ? log::Level::Error
+                                 : status >= 400 ? log::Level::Warn
+                                                 : log::Level::Info;
+        std::vector<log::Field> fields = {
+            {"request_id", request_id_},
+            {"method", std::string(request_.method_string())},
+            {"path", request_path_},
+            {"status", std::to_string(status)},
+            {"duration_ms", std::to_string(now_ms() - request_started_)},
+            {"ip", request_ip_},
+        };
+        if (!request_site_.empty()) {
+            fields.push_back({"site", request_site_});
+        }
+        if (!request_ns_.empty()) {
+            fields.push_back({"ns", request_ns_});
+        }
+        if (!request_user_.empty()) {
+            fields.push_back({"user", request_user_});
+        }
+        log::write(level, "request", fields);
     }
 
     void on_write(beast::error_code error) {
@@ -943,13 +985,19 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         info.path = target.substr(0, question == std::string::npos ? target.size() : question);
         info.query = question == std::string::npos ? "" : target.substr(question + 1);
         info.peer = socket_peer(socket_);
+        request_path_ = info.path;
 
         auth::RequestContext context;
         context.ip = client_ip(request, info.peer);
         context.user_agent = std::string(request[http::field::user_agent]);
         context.remember = false;
+        request_ip_ = context.ip;
 
         const config::Site* site = resolve_site(request);
+        if (site != nullptr) {
+            request_site_ = site->id;
+            request_ns_ = site->ns;
+        }
         const unsigned version = request.version();
 
         if (info.path == "/auth/health") {
@@ -1850,6 +1898,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                          service_->identity_headers(site, result.user, result.session.score)) {
                         response.set(name, value);
                     }
+                    request_user_ = result.user.username_lower.empty() ? result.session.user_id
+                                                                       : result.user.username_lower;
                     return response;
                 }
                 case auth::AuthzStatus::Forbidden:
@@ -1887,6 +1937,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                      site, result.user, 0)) {
                                 response.set(name, value);
                             }
+                            request_user_ = result.user.username_lower;
                             return response;
                         }
                         case auth::AuthzStatus::Forbidden:
@@ -2089,6 +2140,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     std::optional<http::request_parser<http::string_body>> parser_;
     http::request<http::string_body> request_;
     http::response<http::string_body> response_;
+
+    // Per-request access-log state, cleared at the start of every read.
+    std::int64_t request_started_ = 0;
+    std::string request_id_;
+    std::string request_site_;
+    std::string request_ns_;
+    std::string request_user_;
+    std::string request_path_;
+    std::string request_ip_;
 };
 
 }  // namespace

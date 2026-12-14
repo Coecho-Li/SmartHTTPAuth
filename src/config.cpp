@@ -300,6 +300,15 @@ void parse_server(const toml::table& root, Config& config, Errors& errors) {
     if (auto public_url = get_string(*server, "public_url", "server", errors)) {
         config.server.public_url = *public_url;
     }
+    if (auto log_format = get_string(*server, "log_format", "server", errors)) {
+        if (*log_format == "text") {
+            config.server.log_format = LogFormat::Text;
+        } else if (*log_format == "json") {
+            config.server.log_format = LogFormat::Json;
+        } else {
+            add(errors, "server.log_format must be one of: text, json");
+        }
+    }
 }
 
 void parse_session(const toml::table& root, Config& config, Errors& errors) {
@@ -403,6 +412,13 @@ void parse_audit(const toml::table& root, Config& config, Errors& errors) {
     }
     if (auto retention = get_duration(*audit, "retention", "audit", errors)) {
         config.audit.retention = *retention;
+    }
+    if (auto file = get_string(*audit, "file", "audit", errors)) {
+        if (file->empty()) {
+            config.audit.file.reset();
+        } else {
+            config.audit.file = *file;
+        }
     }
 }
 

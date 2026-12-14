@@ -478,9 +478,9 @@ smart-http-auth version
 
 ## 13. Observability
 
-- Logs: text by default, switchable to JSON; fields include time, level, site, namespace, user, request ID, result.
+- Logs: one line per event on stderr, text by default; `server.log_format = "json"` switches to JSON. Access lines carry `request_id`, `method`, `path` (without the query string, so OAuth codes/states never leak), `status`, `duration_ms`, `ip`, and `site`/`ns`/`user` when known; responses also carry `X-Request-Id`. 5xx responses log at `error`, 4xx at `warn`, everything else at `info`. Startup, shutdown and config reloads use the same logger.
 - Metrics: the admin console serves `GET /metrics` on loopback as Prometheus text. It currently exposes `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`, `authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`, `login_total` / `login_failed_total`, `step_up_total` / `step_up_failed_total`, `oauth_{start,ok,failed}_total`, `sessions_{created,revoked}_total`, `sessions_active` and `uptime_seconds`.
-- Audit is written to the primary database, optionally also to a file.
+- Audit is written to the system store; with `[audit] file` set, every entry is also appended as one JSON line (ts, event, outcome, user, site, IP, detail) for external collection.
 - HA: put the system store on a shared MySQL/PostgreSQL server (sessions, audit and persistent rate limiting live there) so several instances share login state. Ticket mode, WebAuthn challenges and OAuth state use symmetric keys under `data_dir`; every instance must receive the same `ticket.key` / `webauthn.key` / `oauth.key`, or tickets and callbacks issued by one instance will fail on another. SQLite, in-memory rate limiting and local keys are single-instance only. `/auth/health` is suitable as a readiness probe; the metric counters are process-local and reset on restart.
 
 ## 14. Errors and responses
@@ -503,6 +503,7 @@ Identity headers are **not** sent by default; sites may configure the header nam
 [server]
 listen = "unix:/run/smart-http-auth/auth.sock"
 admin_listen = "127.0.0.1:9091"
+log_format = "text"       # text | json
 
 [session]
 backend = "server"        # server | stateless | hybrid
@@ -519,6 +520,7 @@ rate_limit_window = "15m"
 
 [audit]
 retention = "90d"
+# file = "/var/log/smart-http-auth/audit.jsonl"   # optional, JSON Lines
 
 [points]
 password = 5

@@ -30,8 +30,10 @@ helper in `contrib/njs/smart-http-auth.js`), and `external_oauth` sites
 (authorization-code flow with mandatory PKCE S256, provider claim mapping and a
 CEL-subset `match` expression), WebAuthn passkeys (registration with a password
 re-check, sign-counter checks and a stateless sealed challenge), OAuth accounts
-as a second factor inside mixed sites, and Prometheus metrics on the loopback
-admin console. PostgreSQL user and system stores share the same
+as a second factor inside mixed sites, Prometheus metrics on the loopback
+admin console, and structured stderr logs (text or JSON, per-request
+`X-Request-Id`, optional JSON-lines audit file). PostgreSQL user and system
+stores share the same
 schema handling as SQLite and MySQL (`schema=` DSN option, parameter binding
 only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers

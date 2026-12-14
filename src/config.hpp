@@ -20,6 +20,7 @@ enum class Store { Sqlite, Mysql, Postgres, Csv, Txt, Inline };
 enum class ProviderMode { Factor, Identity };
 enum class RateLimitBackend { Memory, Database };
 enum class SessionBackend { Server, Stateless, Hybrid };
+enum class LogFormat { Text, Json };
 
 std::string_view to_string(SiteMode mode);
 std::string_view to_string(NamespaceType type);
@@ -120,6 +121,8 @@ struct ServerSettings {
     // Absolute base URL users reach this service at. Needed for external OAuth
     // because the provider compares the redirect_uri byte for byte.
     std::string public_url;
+    // stderr log encoding. Text is the readable default; json suits shippers.
+    LogFormat log_format = LogFormat::Text;
 };
 
 struct SessionSettings {
@@ -150,6 +153,9 @@ struct SecuritySettings {
 
 struct AuditSettings {
     std::chrono::seconds retention{std::chrono::hours(24 * 90)};
+    // Optional JSON-lines copy of the audit trail, written alongside the
+    // system store. Empty means "database only".
+    std::optional<std::string> file;
 };
 
 struct Config {

@@ -134,6 +134,7 @@ void test_valid_config() {
 listen = "unix:/tmp/sha.sock"
 admin_listen = "127.0.0.1:9091"
 data_dir = "/tmp/sha"
+log_format = "json"
 
 [session]
 idle = "90m"
@@ -227,6 +228,7 @@ default = 0
     check(config.sites.size() == 2, "two sites loaded");
     check(config.server.listen == "unix:/tmp/sha.sock", "server listen");
     check(config.server.admin_listen == "127.0.0.1:9091", "admin listen");
+    check(config.server.log_format == sha::config::LogFormat::Json, "json log format");
     check(config.session.idle == std::chrono::seconds(5400), "session idle 90m");
     check(config.session.remember == std::chrono::hours(24 * 30), "remember 30d");
     check(config.security.password_min_length == 10, "password min length");
@@ -550,6 +552,21 @@ dsn = "/tmp/corp.db"
     expect_error(fixture, "must be a duration", "bad duration");
 }
 
+void test_bad_log_format() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+log_format = "xml"
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", kMixedSite);
+    expect_error(fixture, "log_format", "bad log format");
+}
+
 void test_missing_policy() {
     Fixture fixture;
     fixture.write_main(kBaseMain);
@@ -794,6 +811,7 @@ int main() {
     test_duplicate_host();
     test_mixed_csv_namespace_rejected();
     test_bad_duration();
+    test_bad_log_format();
     test_missing_policy();
     test_missing_sites_dir();
     test_ticket_settings();
