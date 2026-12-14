@@ -105,6 +105,12 @@ if(SHA_BUILD_TESTS)
 
     add_test(NAME policy COMMAND sha_policy_test)
 
+    add_executable(sha_expression_test tests/expression_test.cpp)
+    target_link_libraries(sha_expression_test PRIVATE sha_core)
+    target_compile_options(sha_expression_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME expression COMMAND sha_expression_test)
+
     add_executable(sha_config_test tests/config_test.cpp)
     target_link_libraries(sha_config_test PRIVATE sha_core)
     target_compile_options(sha_config_test PRIVATE -Wall -Wextra -Wpedantic)

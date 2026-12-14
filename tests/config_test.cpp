@@ -458,7 +458,7 @@ provider = "corp"
     fixture.write_site("portal", R"toml(
 mode = "external_oauth"
 namespace = "sso"
-match = "groups.contains(1)"
+match = "groups.contains("
 )toml");
     expect_error(fixture, "invalid match expression", "invalid external match");
 }

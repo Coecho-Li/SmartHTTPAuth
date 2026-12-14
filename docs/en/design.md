@@ -219,9 +219,18 @@ match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
 - Pending login state (site, state, verifier, return path, expiry time) lives in the AES-256-GCM sealed
   `sha_oauth` cookie, whose key is `data_dir/oauth.key` (0600), valid for 10 minutes; the callback also validates
   `state`, preventing CSRF and open redirects.
-- `match` is a subset of CEL: `&&`, `||`, `!`, parentheses, `==`/`!=`, `in`, and
-  `groups.contains("x")`, `email.startsWith("x")`, `email.endsWith("x")`. An absent claim
-  is treated as null (comparisons are false). Syntax is validated at configuration load time.
+- `match` is a CEL subset: literals (`true`/`false`/`null`/numbers/strings/lists),
+  `&&`, `||`, `!`, parentheses, `==`/`!=`, `<`/`<=`/`>`/`>=`, `in`, arithmetic
+  `+`/`-`/`*`/`/`/`%`, the `?:` conditional, field access `claim.field`, indexing
+  `list[i]`/`map["k"]`; the functions `size(x)` and `has(claim.path)`; the methods
+  `contains`, `startsWith`, `endsWith`, `matches` (C++ `std::regex`, ECMAScript
+  syntax) and `size()`; and the list macros `exists`, `all`,
+  `exists_one`, `map` and `filter`. For example:
+  `email_verified && groups.exists(g, g.startsWith("team-"))`.
+  An absent claim is treated as null (comparisons are false except `== null`,
+  and it is false in boolean position). Timestamps, durations, bytes, protobuf
+  messages and custom functions from the full CEL language are not implemented.
+  Syntax is validated at configuration load time.
 - The service stores only claims, never access/refresh tokens; the provider-side session does not end because of a local logout.
 - External sessions are likewise written to the server-side session table: logout and disabling (deleting the session from the admin console) take effect immediately; ticket mode is still bounded by ticket expiry.
 

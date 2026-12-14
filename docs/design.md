@@ -221,9 +221,15 @@ match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
 - 待处理登录状态（site、state、verifier、返回路径、过期时间）放在 AES-256-GCM 密封的
   `sha_oauth` Cookie 中，密钥为 `data_dir/oauth.key`（0600），10 分钟有效；回调同时校验
   `state`，防止 CSRF 和开放重定向。
-- `match` 是 CEL 子集：`&&`、`||`、`!`、括号、`==`/`!=`、`in`，以及
-  `groups.contains("x")`、`email.startsWith("x")`、`email.endsWith("x")`。未出现的 claim
-  视为 null（比较为假）。配置加载时校验语法。
+- `match` 是 CEL 子集：字面量（`true`/`false`/`null`/数字/字符串/列表）、
+  `&&`、`||`、`!`、括号、`==`/`!=`、`<`/`<=`/`>`/`>=`、`in`、算术
+  `+`/`-`/`*`/`/`/`%`、三目 `?:`、字段访问 `claim.field`、下标
+  `list[i]`/`map["k"]`；函数 `size(x)`、`has(claim.path)`；方法
+  `contains`、`startsWith`、`endsWith`、`matches`（C++ `std::regex`，ECMAScript
+  语法）、`size()`，以及列表宏 `exists`、`all`、`exists_one`、`map`、`filter`。
+  例：`email_verified && groups.exists(g, g.startsWith("team-"))`。
+  未出现的 claim 视为 null（除 `== null` 外比较为假、布尔位置为假）。完整 CEL 的
+  时间戳、duration、bytes、protobuf 与自定义函数未实现。配置加载时校验语法。
 - 服务只保存 claim，不保存 access/refresh token；provider 端的会话不会因本地登出而结束。
 - 外部会话同样写入服务端会话表：登出、禁用（管理端删除会话）立即生效；ticket 模式仍受票据
   到期限制。

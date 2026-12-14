@@ -398,7 +398,7 @@ void test_expressions() {
           "false comparison");
 
     for (const std::string& invalid :
-         {"groups.contains(", "role =", "role === \"x\"", "groups.contains(1)",
+         {"groups.contains(", "role =", "role === \"x\"",
           "unknown.method(\"x\")", "a &&"}) {
         bool threw = false;
         try {
