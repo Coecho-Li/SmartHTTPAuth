@@ -39,8 +39,7 @@ only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
 sessions, users, audit, metrics and a validated raw-config editor. Remaining:
 the full CEL language, the exact njs compatibility range, stateless/hybrid
-session backends, a shared database rate limiter, and bcrypt/PBKDF2 password
-migration.
+session backends, and bcrypt/PBKDF2 password migration.
 
 ## Documentation
 

@@ -390,13 +390,9 @@ void parse_security(const toml::table& root, Config& config, Errors& errors) {
         if (*backend == "memory") {
             config.security.rate_limit_backend = RateLimitBackend::Memory;
         } else if (*backend == "database") {
-            // The shared limiter is planned but not wired up yet. Failing here
-            // is safer than pretending the rate limit is shared across nodes.
-            add(errors, "security.rate_limit_backend \"database\" is not implemented yet; "
-                        "only \"memory\" is supported");
+            config.security.rate_limit_backend = RateLimitBackend::Database;
         } else {
-            add(errors, "security.rate_limit_backend must be memory (database is not "
-                        "implemented yet)");
+            add(errors, "security.rate_limit_backend must be memory or database");
         }
     }
     if (auto attempts = get_int(*security, "rate_limit_attempts", "security", errors)) {

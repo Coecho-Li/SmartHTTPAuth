@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "store_system.hpp"
 #include "store_users.hpp"
+#include "rate_limit.hpp"
 
 #include <unistd.h>
 
@@ -362,6 +363,29 @@ std::string postgres_with_schema(const std::string& base_dsn, const std::string&
     return dsn;
 }
 
+void test_mysql_system_rates(const std::string& dsn) {
+    {
+        auto database = sha::db::open_mysql(dsn);
+        // The system store shares the `meta` table with the user store, so the
+        // version marker has to go too or the migration would be a no-op.
+        for (const std::string& table :
+             {"sessions", "audit_log", "rate_limits", "meta"}) {
+            database->exec("DROP TABLE IF EXISTS " + table);
+        }
+        sha::store::migrate_system_schema(*database);
+        sha::store::migrate_system_schema(*database);  // idempotent
+    }
+
+    const auto system = sha::store::open_mysql_system_store(dsn);
+    check(system->record_rate_failure("bucket", 1'000, 100) == 1,
+          "mysql first rate failure counted");
+    check(system->record_rate_failure("bucket", 1'010, 100) == 2,
+          "mysql rate failures accumulate");
+    check(system->record_rate_failure("bucket", 1'200, 100) == 1,
+          "mysql expired rate window restarts");
+    check(system->prune_rates(1'250) == 1, "mysql expired rate window pruned");
+}
+
 void test_postgres_store(const std::string& base_dsn) {
     const std::string schema =
         "sha_test_" + std::to_string(::getpid()) + "_" +
@@ -541,6 +565,14 @@ void test_postgres_store(const std::string& base_dsn) {
         system->delete_rate("bucket:1");
         check(!system->get_rate("bucket:1").has_value(), "postgres rate bucket deleted");
 
+        check(system->record_rate_failure("bucket:2", 2000, 100) == 1,
+              "postgres first rate failure counted");
+        check(system->record_rate_failure("bucket:2", 2010, 100) == 2,
+              "postgres rate failures accumulate");
+        check(system->record_rate_failure("bucket:2", 2200, 100) == 1,
+              "postgres expired rate window restarts");
+        check(system->prune_rates(2250) == 1, "postgres expired rate window pruned");
+
         check(system->revoke_user_sessions("u1", "") == 2,
               "postgres revoke_user_sessions");
         const auto revoked = system->find_session("s1");
@@ -556,6 +588,33 @@ void test_postgres_store(const std::string& base_dsn) {
 
 }  // namespace
 
+void test_system_rate_limits() {
+    Fixture fixture;
+    const auto store =
+        sha::store::open_sqlite_system_store((fixture.root / "system.db").string());
+
+    check(store->record_rate_failure("bucket", 1'000, 100) == 1, "first failure counted");
+    check(store->record_rate_failure("bucket", 1'010, 100) == 2, "failures accumulate");
+    const auto bucket = store->get_rate("bucket");
+    check(bucket.has_value() && bucket->count == 2, "stored counter is readable");
+    check(store->record_rate_failure("bucket", 1'200, 100) == 1,
+          "an expired window starts over");
+
+    check(store->prune_rates(1'150) == 0, "a live window is kept");
+    check(store->prune_rates(1'250) == 1, "expired windows are pruned");
+    check(!store->get_rate("bucket").has_value(), "the pruned window is gone");
+
+    sha::DatabaseRateLimiter limiter(*store, 2, std::chrono::milliseconds(100));
+    check(!limiter.blocked("k", 2'000), "database limiter starts open");
+    check(!limiter.record_failure("k", 2'000), "first failure does not block");
+    check(!limiter.blocked("k", 2'001), "one failure keeps the key open");
+    check(limiter.record_failure("k", 2'002), "the second failure blocks");
+    check(limiter.blocked("k", 2'003), "database limiter reports the block");
+    check(!limiter.blocked("k", 2'101), "the block lifts after the window");
+    limiter.reset("k");
+    check(!limiter.blocked("k", 2'004), "reset clears the window");
+}
+
 int main() {
     test_empty_store();
     test_users_and_groups();
@@ -564,9 +623,11 @@ int main() {
     test_newer_schema_rejected();
     test_database_error_reporting();
     test_mutations();
+    test_system_rate_limits();
 
     if (const char* dsn = std::getenv("SHA_TEST_MYSQL_DSN"); dsn != nullptr && *dsn != '\0') {
         test_mysql_store(dsn);
+        test_mysql_system_rates(dsn);
     } else {
         std::puts("mysql tests skipped (SHA_TEST_MYSQL_DSN is not set)");
     }

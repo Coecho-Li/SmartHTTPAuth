@@ -404,7 +404,7 @@ class Service {
 
     session::Manager& sessions() { return *sessions_; }
     store::SystemStore& system() { return *system_; }
-    RateLimiter& login_limiter() { return limiter_; }
+    RateLimiter& login_limiter() { return *limiter_; }
 
     users::UserSource& source_for(std::string_view ns);
 
@@ -469,7 +469,7 @@ class Service {
     std::string dummy_hash_;
     std::unique_ptr<session::Manager> sessions_;
     std::map<std::string, std::unique_ptr<users::UserSource>> sources_;
-    RateLimiter limiter_;
+    std::unique_ptr<RateLimiter> limiter_;
     std::mutex mfa_mutex_;
     std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
     std::mutex webauthn_mutex_;

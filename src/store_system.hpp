@@ -92,6 +92,16 @@ class SystemStore {
     void set_rate(std::string_view bucket, const RateBucket& value);
     void delete_rate(std::string_view bucket);
 
+    // Atomically counts one failure for `bucket` in a fixed window, starting a
+    // new window when the stored one is older than `window_ms`. Returns the
+    // count after the increment. The upsert keeps concurrent instances from
+    // losing failures.
+    std::int64_t record_rate_failure(std::string_view bucket, std::int64_t now,
+                                     std::int64_t window_ms);
+
+    // Deletes windows that started before `cutoff`.
+    std::size_t prune_rates(std::int64_t cutoff);
+
    private:
     void bind_optional(db::Statement& statement, int index, const std::string& value);
 

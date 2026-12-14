@@ -409,6 +409,51 @@ void SystemStore::delete_rate(std::string_view bucket) {
     statement->step();
 }
 
+std::int64_t SystemStore::record_rate_failure(std::string_view bucket, std::int64_t now,
+                                              std::int64_t window_ms) {
+    const std::int64_t cutoff = now - window_ms;
+    {
+        std::lock_guard lock(mutex_);
+        // One statement so two nodes cannot both read and then overwrite the
+        // counter. A row at or before the cutoff starts a fresh window.
+        std::unique_ptr<db::Statement> statement;
+        switch (database_->dialect()) {
+            case db::Dialect::Sqlite:
+            case db::Dialect::Postgres:
+                statement = database_->prepare(
+                    "INSERT INTO rate_limits (bucket, window_start, count) VALUES (?, ?, 1) "
+                    "ON CONFLICT (bucket) DO UPDATE SET "
+                    "count = CASE WHEN rate_limits.window_start <= ? THEN 1 "
+                    "ELSE rate_limits.count + 1 END, "
+                    "window_start = CASE WHEN rate_limits.window_start <= ? THEN ? "
+                    "ELSE rate_limits.window_start END");
+                statement->bind(1, bucket).bind(2, now).bind(3, cutoff).bind(4, cutoff);
+                statement->bind(5, now);
+                break;
+            case db::Dialect::Mysql:
+                statement = database_->prepare(
+                    "INSERT INTO rate_limits (bucket, window_start, count) VALUES (?, ?, 1) "
+                    "ON DUPLICATE KEY UPDATE "
+                    "count = IF(window_start <= ?, 1, count + 1), "
+                    "window_start = IF(window_start <= ?, ?, window_start)");
+                statement->bind(1, bucket).bind(2, now).bind(3, cutoff).bind(4, cutoff);
+                statement->bind(5, now);
+                break;
+        }
+        statement->step();
+    }
+    const auto bucket_value = get_rate(bucket);
+    return bucket_value.has_value() ? bucket_value->count : 1;
+}
+
+std::size_t SystemStore::prune_rates(std::int64_t cutoff) {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare("DELETE FROM rate_limits WHERE window_start < ?");
+    statement->bind(1, cutoff);
+    statement->step();
+    return static_cast<std::size_t>(database_->changes());
+}
+
 std::unique_ptr<SystemStore> open_sqlite_system_store(const std::string& path) {
     auto database = db::open_sqlite(path);
     migrate_system_schema(*database);

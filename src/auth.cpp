@@ -185,7 +185,13 @@ Service::Service(config::Config config, std::shared_ptr<store::SystemStore> syst
       system_(std::move(system)),
       sessions_(
           std::make_unique<session::Manager>(system_, session::settings_from(config_.session))),
-      limiter_(config_.security.rate_limit_attempts, config_.security.rate_limit_window) {
+      limiter_(config_.security.rate_limit_backend == config::RateLimitBackend::Database
+                   ? std::unique_ptr<RateLimiter>(std::make_unique<DatabaseRateLimiter>(
+                         *system_, config_.security.rate_limit_attempts,
+                         config_.security.rate_limit_window))
+                   : std::unique_ptr<RateLimiter>(std::make_unique<MemoryRateLimiter>(
+                         config_.security.rate_limit_attempts,
+                         config_.security.rate_limit_window))) {
     if (config_.security.enumeration_protection) {
         // One throwaway verification hash makes unknown users as expensive to
         // test as real ones.
@@ -312,7 +318,7 @@ LoginResult Service::login_password(const config::Site& site,
     LoginResult result;
     LoginMetric login_metric{result.status};
     const std::string key = "login|" + site.id + "|" + context.ip;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = LoginStatus::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -324,7 +330,7 @@ LoginResult Service::login_password(const config::Site& site,
         if (!dummy_hash_.empty()) {
             (void)crypto::verify_password(password, dummy_hash_);
         }
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
         result.status = LoginStatus::InvalidCredentials;
         return result;
@@ -332,7 +338,7 @@ LoginResult Service::login_password(const config::Site& site,
 
     const crypto::PasswordCheck check = crypto::verify_password(password, found->password_hash);
     if (check != crypto::PasswordCheck::Match) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, &*found, username, "login", "failure", context,
               check == crypto::PasswordCheck::Unsupported ? "unsupported hash" : "bad password",
               now);
@@ -353,7 +359,7 @@ LoginResult Service::login_password(const config::Site& site,
         return result;
     }
 
-    limiter_.reset(key);
+    limiter_->reset(key);
 
     session::NewSession new_session;
     new_session.user_id = found->username_lower;
@@ -534,7 +540,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
     AuthzResult result;
     AuthzMetric authz_metric{result.status};
     const std::string key = "basic|" + site.id + "|" + context.ip;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = AuthzStatus::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -546,7 +552,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
         if (!dummy_hash_.empty()) {
             (void)crypto::verify_password(password, dummy_hash_);
         }
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
         result.detail = "unknown user";
         return result;
@@ -554,7 +560,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
 
     const crypto::PasswordCheck check = crypto::verify_password(password, found->password_hash);
     if (check != crypto::PasswordCheck::Match) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, &*found, username, "login", "failure", context,
               check == crypto::PasswordCheck::Unsupported ? "unsupported hash" : "bad password",
               now);
@@ -573,7 +579,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
         return result;
     }
 
-    limiter_.reset(key);
+    limiter_->reset(key);
 
     policy::Evaluation evaluation;
     try {
@@ -682,15 +688,15 @@ bool Service::verify_user_password(const config::Site& site,
                                    const RequestContext& context,
                                    std::int64_t now) {
     const std::string key = "verify|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         return false;
     }
     if (crypto::verify_password(password, user.password_hash) != crypto::PasswordCheck::Match) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, &user, user.username, "reverify", "failure", context, "bad password", now);
         return false;
     }
-    limiter_.reset(key);
+    limiter_->reset(key);
     return true;
 }
 
@@ -717,7 +723,7 @@ StepUpResult Service::step_up_totp(const config::Site& site,
     }
 
     const std::string key = "mfa|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = StepUpResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -727,7 +733,7 @@ StepUpResult Service::step_up_totp(const config::Site& site,
         case mfa::TotpStatus::Ok:
             break;
         case mfa::TotpStatus::Replayed:
-            limiter_.record_failure(key, now);
+            limiter_->record_failure(key, now);
             audit(site, &user, user.username, "step_up", "failure", context, "totp replay", now);
             result.status = StepUpResult::Status::Replayed;
             result.detail = "code already used";
@@ -737,14 +743,14 @@ StepUpResult Service::step_up_totp(const config::Site& site,
             result.detail = "totp not enrolled";
             return result;
         case mfa::TotpStatus::Invalid:
-            limiter_.record_failure(key, now);
+            limiter_->record_failure(key, now);
             audit(site, &user, user.username, "step_up", "failure", context, "bad totp", now);
             result.status = StepUpResult::Status::Invalid;
             result.detail = "wrong code";
             return result;
     }
 
-    limiter_.reset(key);
+    limiter_->reset(key);
     result.score = add_factor(site, session_id, "totp", record);
     result.user_id = user.username_lower;
     result.status = StepUpResult::Status::Ok;
@@ -775,14 +781,14 @@ StepUpResult Service::step_up_recovery(const config::Site& site,
     }
 
     const std::string key = "mfa|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = StepUpResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
     }
 
     if (!manager->consume_recovery_code(user.id, code, now)) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         audit(site, &user, user.username, "step_up", "failure", context, "bad recovery code",
               now);
         result.status = StepUpResult::Status::Invalid;
@@ -790,7 +796,7 @@ StepUpResult Service::step_up_recovery(const config::Site& site,
         return result;
     }
 
-    limiter_.reset(key);
+    limiter_->reset(key);
     result.score = add_factor(site, session_id, "recovery", record);
     result.user_id = user.username_lower;
     result.status = StepUpResult::Status::Ok;
@@ -826,7 +832,7 @@ EmailOtpSendResult Service::send_email_otp(const config::Site& site,
 
     // Five messages per limiter window, plus the per-code cooldown below.
     const std::string key = "email_otp_send|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = EmailOtpSendResult::Status::RateLimited;
         result.detail = "too many messages";
         return result;
@@ -865,7 +871,7 @@ EmailOtpSendResult Service::send_email_otp(const config::Site& site,
         return result;
     }
 
-    limiter_.record_failure(key, now);
+    limiter_->record_failure(key, now);
     result.status = EmailOtpSendResult::Status::Ok;
     result.expires_at = issued.expires_at;
     audit(site, &user, user.username, "email_otp_send", "success", context, "", now);
@@ -895,7 +901,7 @@ StepUpResult Service::step_up_email_otp(const config::Site& site,
     }
 
     const std::string key = "email_otp|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = StepUpResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -905,7 +911,7 @@ StepUpResult Service::step_up_email_otp(const config::Site& site,
         case mfa::Manager::EmailOtpStatus::Ok:
             break;
         case mfa::Manager::EmailOtpStatus::TooMany:
-            limiter_.record_failure(key, now);
+            limiter_->record_failure(key, now);
             audit(site, &user, user.username, "step_up", "failure", context,
                   "email code burned", now);
             result.status = StepUpResult::Status::RateLimited;
@@ -922,7 +928,7 @@ StepUpResult Service::step_up_email_otp(const config::Site& site,
             result.detail = "no code was requested";
             return result;
         case mfa::Manager::EmailOtpStatus::Invalid:
-            limiter_.record_failure(key, now);
+            limiter_->record_failure(key, now);
             audit(site, &user, user.username, "step_up", "failure", context, "bad email code",
                   now);
             result.status = StepUpResult::Status::Invalid;
@@ -930,7 +936,7 @@ StepUpResult Service::step_up_email_otp(const config::Site& site,
             return result;
     }
 
-    limiter_.reset(key);
+    limiter_->reset(key);
     result.score = add_factor(site, session_id, "email_otp", record);
     result.user_id = user.username_lower;
     result.status = StepUpResult::Status::Ok;
@@ -1240,13 +1246,13 @@ WebAuthnOptionsResult Service::begin_webauthn_registration(
 
     const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
     const std::string verify_key = "verify|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now) || limiter_.blocked(verify_key, now)) {
+    if (limiter_->blocked(key, now) || limiter_->blocked(verify_key, now)) {
         result.status = WebAuthnOptionsResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
     }
     if (!verify_user_password(site, user, password, context, now)) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         result.status = WebAuthnOptionsResult::Status::InvalidPassword;
         result.detail = "wrong password";
         return result;
@@ -1314,7 +1320,7 @@ WebAuthnOptionsResult Service::begin_webauthn_assertion(
         return result;
     }
     const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = WebAuthnOptionsResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -1379,7 +1385,7 @@ StepUpResult Service::finish_webauthn_registration(
         return result;
     }
     const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = StepUpResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -1424,13 +1430,13 @@ StepUpResult Service::finish_webauthn_registration(
         credential.last_used_at = 0;
         store->insert_webauthn(credential);
 
-        limiter_.reset(key);
+        limiter_->reset(key);
         result.score = add_factor(site, session_id, "webauthn", record);
         result.user_id = user.username_lower;
         result.status = StepUpResult::Status::Ok;
         audit(site, &user, user.username, "mfa_enroll", "success", context, "webauthn", now);
     } catch (const webauthn::Error& error) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         result.status = StepUpResult::Status::Invalid;
         result.detail = error.what();
         audit(site, &user, user.username, "mfa_enroll", "failure", context, error.what(), now);
@@ -1460,7 +1466,7 @@ StepUpResult Service::finish_webauthn_assertion(
         return result;
     }
     const std::string key = "webauthn|" + site.id + "|" + user.username_lower;
-    if (limiter_.blocked(key, now)) {
+    if (limiter_->blocked(key, now)) {
         result.status = StepUpResult::Status::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -1503,13 +1509,13 @@ StepUpResult Service::finish_webauthn_assertion(
                                                        : matched->sign_count;
         store->update_webauthn(matched->id, sign_count, now, matched->label);
 
-        limiter_.reset(key);
+        limiter_->reset(key);
         result.score = add_factor(site, session_id, "webauthn", record);
         result.user_id = user.username_lower;
         result.status = StepUpResult::Status::Ok;
         audit(site, &user, user.username, "step_up", "success", context, "webauthn", now);
     } catch (const webauthn::Error& error) {
-        limiter_.record_failure(key, now);
+        limiter_->record_failure(key, now);
         result.status = StepUpResult::Status::Invalid;
         result.detail = error.what();
         audit(site, &user, user.username, "step_up", "failure", context, error.what(), now);

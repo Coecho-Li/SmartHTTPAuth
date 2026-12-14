@@ -43,7 +43,7 @@ freshness = "24h"    # factor freshness cap / 因子新鲜度上限
 [security]
 password_min_length = 8
 enumeration_protection = true   # do not reveal whether an account exists / 隐藏账号是否存在
-rate_limit_backend = "memory"   # 目前仅 memory；database 未实现
+rate_limit_backend = "memory"   # memory | database（database 存系统库，多实例共享）
 rate_limit_attempts = 5
 rate_limit_window = "15m"
 

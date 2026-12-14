@@ -471,7 +471,7 @@ smart-http-auth version
 - CSRF：登录/管理页面使用一次性 token。
 - CSP、`X-Frame-Options`、`Referrer-Policy`。
 - 常量时间比较签名与哈希。
-- 限速：默认每 IP 5 次失败 / 15 分钟锁定；默认内存计数，可切主库。
+- 限速：默认每 IP 5 次失败 / 15 分钟锁定；默认内存计数，`rate_limit_backend = "database"` 时计数存系统库，多实例共享。
 - 审计：登录成功/失败、因子变更、绑定、会话、配置、管理操作；默认保留 90 天。
 - 秘密：OAuth/SMTP 密钥从环境变量或文件读取，不写日志。
 - 用户名枚举：默认隐藏，可配置按用户显示方式列表。
@@ -485,7 +485,7 @@ smart-http-auth version
 - 指标：管理端 `GET /metrics`（仅 loopback，Prometheus 文本）。当前包括 `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`、`authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`、`login_total` / `login_failed_total`、`step_up_total` / `step_up_failed_total`、`oauth_{start,ok,failed}_total`、`sessions_{created,revoked}_total`、`sessions_active`、`uptime_seconds`。
 - 审计写系统库；设置 `[audit] file` 后同时追加 JSON Lines 文件（一行一条，含 ts、event、
   outcome、用户、站点、IP、详情），便于外部收集。
-- HA：把系统库放到共享的 MySQL/PostgreSQL（会话与审计在那里），即可让多个实例共享登录状态；登录限速目前仍是进程内的，不跨实例。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
+- HA：把系统库放到共享的 MySQL/PostgreSQL（会话与审计在那里），即可让多个实例共享登录状态；登录限速在 `rate_limit_backend = "database"` 时同样存系统库、跨实例共享，默认内存模式只适合单实例。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
 
 ## 14. 错误与响应
 
@@ -518,7 +518,7 @@ remember = "30d"
 [security]
 password_min_length = 8
 enumeration_protection = true
-rate_limit_backend = "memory"   # 目前仅 memory；database 未实现
+rate_limit_backend = "memory"   # memory | database（database 存系统库，多实例共享）
 rate_limit_attempts = 5
 rate_limit_window = "15m"
 
@@ -562,7 +562,7 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 ## 17. 待办/待确认
 
 - `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
-- `session.backend` 的 `stateless`/`hybrid` 与 `security.rate_limit_backend = "database"` 尚未实现，配置会启动失败。
+- `session.backend` 的 `stateless`/`hybrid` 尚未实现，配置会启动失败。
 - bcrypt / PBKDF2 密码迁移未实现。
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
 - 会话时长暂不支持按站点覆盖。
