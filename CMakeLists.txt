@@ -216,4 +216,15 @@ if(SHA_BUILD_TESTS)
     target_compile_options(sha_webauthn_test PRIVATE -Wall -Wextra -Wpedantic)
 
     add_test(NAME webauthn COMMAND sha_webauthn_test)
+
+    # The helper is plain ECMAScript. CI installs Node but not njs, so the same
+    # harness runs under Node there; njs can run it too (see contrib/njs).
+    find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        add_test(NAME njs_helper
+                 COMMAND ${NODE_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/njs/test/smart-http-auth.test.js)
+        set_tests_properties(njs_helper PROPERTIES TIMEOUT 60
+            ENVIRONMENT "SHA_TICKET_DIR=${CMAKE_CURRENT_BINARY_DIR}/njs-test")
+    endif()
 endif()

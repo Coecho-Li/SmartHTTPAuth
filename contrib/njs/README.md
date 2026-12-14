@@ -47,6 +47,14 @@ Run the behaviour tests with the `njs` CLI (no nginx required):
 njs contrib/njs/test/smart-http-auth.test.js
 ```
 
+The harness only uses standard ECMAScript plus the shared `fs`/`crypto`
+surface, so Node runs it as well; the CMake test suite does that automatically
+when a `node` binary is available:
+
+```sh
+node contrib/njs/test/smart-http-auth.test.js
+```
+
 ## Behaviour
 
 - Missing/invalid/expired ticket → 401. ACL denial → 403. Malformed path → 400.

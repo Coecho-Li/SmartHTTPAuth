@@ -443,7 +443,7 @@ freshness = "24h"    # 因子新鲜度上限；超时后需重新 step-up
   规范化路径、比阈值与 ACL；通过则写 `$sha_user` 等变量并放行。
 - 滑动：njs 在剩余时间不足一半时重签新票据，由 header filter 发 `Set-Cookie`；续签不会延长 `abs`/`fexp`。
 - 密钥/策略通过文件 mtime 自动感知，无需重启；挂载 njs 脚本的改动仍需 `nginx -s reload`。
-- 兼容范围：njs >= 0.7.9（Debian bookworm/trixie），不依赖引擎扩展；`contrib/njs/test/` 下的脚本用 `njs` CLI 覆盖验签、策略、续签与路径规范化。
+- 兼容范围：njs >= 0.7.9（Debian bookworm/trixie），不依赖引擎扩展；`contrib/njs/test/` 下的脚本用 `njs` CLI 覆盖验签、策略、续签与路径规范化，同一套脚本也以 Node 跑进 CTest（CI 无 njs 时仍有覆盖）。
 - **已知代价**：改密/禁用/登出不能立即吊销已发出的票据；需要即时吊销的站点请用 `auth_request`。
 
 ## 11. 管理端与 CLI
