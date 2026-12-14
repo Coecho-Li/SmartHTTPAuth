@@ -368,7 +368,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 7.4 密码
 
-- 默认且唯一支持的密码哈希是 Argon2id；可校验 Argon2i/Argon2d 旧哈希，并在登录成功后按需重哈希。bcrypt / PBKDF2 迁移尚未实现。
+- 默认生成的密码哈希是 Argon2id；可校验 Argon2i/Argon2d 旧哈希，也可校验 bcrypt（`$2a$`/`$2b$`/`$2y$`）和 PBKDF2（passlib `$pbkdf2-sha256$`/`$pbkdf2-sha512$`、Django `pbkdf2_sha256$`/`pbkdf2_sha512$`）。校验成功后，SQL 用户库会自动把旧哈希重哈希为当前参数的 Argon2id；CSV/TXT 等只读用户源无法写回，旧哈希会继续用于校验。
 - 全局默认最短 8 位（`[security] password_min_length`），命名空间可覆盖；不做复杂度强制。
 - 用户名不区分大小写，显示保留原样。
 
@@ -485,9 +485,10 @@ smart-http-auth version
 ```
 
 `user import` 把 `--from-namespace` 的用户复制进目标的 SQL 命名空间（CSV/TXT/inline 也可作
-源）：默认跳过已存在的用户名，`--force` 覆盖密码、组、邮箱与禁用状态；哈希原样复制，非 Argon2
-哈希会逐个警告，这些用户需要重新设置密码才能登录。导入不会复制 TOTP/WebAuthn 凭据、会话或
-审计记录，也不会把已禁用账号重新启用。
+源）：默认跳过已存在的用户名，`--force` 覆盖密码、组、邮箱与禁用状态；哈希原样复制。bcrypt /
+PBKDF2 旧哈希可以直接登录，并在首次成功后自动升级为 Argon2id；其它无法校验的哈希会逐个警告，
+这些用户需要重新设置密码才能登录。导入不会复制 TOTP/WebAuthn 凭据、会话或审计记录，也不会把
+已禁用账号重新启用。
 
 ## 12. 安全
 
@@ -592,7 +593,6 @@ allow_auto_link = false   # 未实现；必须从 /auth/manage 显式绑定
 
 - `match` 表达式仅支持 CEL 子集，完整 CEL 未实现。
 - `session.backend` 的 `stateless`/`hybrid` 尚未实现，配置会启动失败。
-- bcrypt / PBKDF2 密码迁移未实现。
 - `allow_auto_link = true` 未实现；OAuth 账号必须从 `/auth/manage` 显式绑定，配置成 true 会启动失败。
 - 管理端目前是无 JavaScript 的服务端渲染，交互细节可继续打磨。
 - `user import` 只复制用户记录，不迁移 TOTP/WebAuthn 凭据与会话；被复制的 Argon2 哈希原样保留。

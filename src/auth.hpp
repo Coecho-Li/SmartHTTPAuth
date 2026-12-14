@@ -480,6 +480,14 @@ class Service {
     // writable.
     store::SqlUserStore* sql_store_for(const config::Site& site);
 
+    // Upgrades a legacy (bcrypt, PBKDF2, weaker Argon2) hash to Argon2id with
+    // the current parameters after a successful verification. Read-only user
+    // sources are left untouched.
+    void maybe_rehash_password(const config::Site& site,
+                               const users::User& user,
+                               std::string_view password,
+                               std::int64_t now);
+
     // Loads and validates a sealed WebAuthn ceremony state. Returns false and
     // fills `detail` on any mismatch.
     bool read_webauthn_state(std::string_view cookie,

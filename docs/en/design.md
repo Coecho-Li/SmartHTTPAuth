@@ -371,7 +371,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 7.4 Passwords
 
-- Argon2id is the default and only hash produced; Argon2i/Argon2d legacy hashes can be verified and are rehashed after a successful login. bcrypt / PBKDF2 migration is not implemented.
+- Argon2id is the hash produced by default; Argon2i/Argon2d legacy hashes are also verified, as are bcrypt (`$2a$`/`$2b$`/`$2y$`) and PBKDF2 (passlib `$pbkdf2-sha256$`/`$pbkdf2-sha512$`, Django `pbkdf2_sha256$`/`pbkdf2_sha512$`). After a successful verification a SQL user store rehashes the legacy value to Argon2id with the current parameters; read-only CSV/TXT sources cannot be written back and keep using the legacy hash.
 - Global default is 8 characters (`[security] password_min_length`), overridable per namespace; no complexity enforcement.
 - Usernames are case-insensitive; display preserves the original form.
 
@@ -492,10 +492,12 @@ smart-http-auth version
 `user import` copies the users of `--from-namespace` into the target SQL namespace
 (CSV/TXT/inline sources work too). Usernames that already exist are skipped by
 default; `--force` overwrites the password, groups, mailbox and disabled flag.
-Hashes are copied verbatim and a non-Argon2 hash is reported with a warning:
-those accounts must have their password set again before they can sign in. The
-import never copies TOTP/WebAuthn credentials, sessions or audit rows, and it
-never re-enables a disabled account.
+Hashes are copied verbatim. Legacy bcrypt/PBKDF2 hashes can sign in and are
+upgraded to Argon2id after the first successful login; any other hash that
+cannot be verified is reported with a warning and those accounts must have
+their password set again before they can sign in. The import never copies
+TOTP/WebAuthn credentials, sessions or audit rows, and it never re-enables a
+disabled account.
 
 ## 12. Security
 
@@ -596,7 +598,6 @@ allow_auto_link = false   # unimplemented; bind explicitly from /auth/manage
 
 - `match` supports only a CEL subset; the full CEL language is not implemented.
 - `session.backend` `stateless`/`hybrid` are not implemented; configuring them fails at startup.
-- bcrypt / PBKDF2 password migration is not implemented.
 - `allow_auto_link = true` is not implemented; OAuth accounts must be bound from `/auth/manage`, and configuring it fails at startup.
 - The admin console is server-rendered without JavaScript; interaction details can be polished further.
 - `user import` copies user records only; TOTP/WebAuthn credentials and sessions are not migrated, and Argon2 hashes are copied verbatim.

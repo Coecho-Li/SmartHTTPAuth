@@ -67,12 +67,64 @@ void test_unsupported_hashes() {
           "empty hash is unsupported");
     check(sha::crypto::verify_password("x", "$2b$12$abcdefghijklmnopqrstuv") ==
               PasswordCheck::Unsupported,
-          "bcrypt is not supported yet");
+          "truncated bcrypt is unsupported");
+    check(sha::crypto::verify_password(
+              "x", "$2b$10$" + std::string(53, '!')) == PasswordCheck::Unsupported,
+          "bcrypt with an invalid salt is unsupported");
+    check(sha::crypto::verify_password("x", "$pbkdf2-md5$4096$c2FsdA$aGFzaA") ==
+              PasswordCheck::Unsupported,
+          "pbkdf2 with an unknown digest is unsupported");
+    check(sha::crypto::verify_password("x", "pbkdf2_sha256$0$salt$aGFzaA") ==
+              PasswordCheck::Unsupported,
+          "pbkdf2 with zero rounds is unsupported");
     check(sha::crypto::verify_password("x", "$argon2id$v=19$zzz") == PasswordCheck::Unsupported,
           "malformed argon2 is unsupported");
     check(!sha::crypto::is_supported_hash("plain text"), "plain text is not a hash");
     check(sha::crypto::is_supported_hash("$argon2i$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"),
           "argon2i is accepted for verification");
+}
+
+// Vectors generated with perl's crypt() (libxcrypt) and Python's
+// hashlib.pbkdf2_hmac(), so they do not depend on this binary's own hasher.
+void test_legacy_hashes() {
+    using sha::crypto::PasswordCheck;
+
+    const std::string bcrypt =
+        "$2b$10$abcdefghijklmnopqrstuu5Lo0g67CiD3M4RpN1BmBb4Crp5w7dbK";
+    check(sha::crypto::is_supported_hash(bcrypt), "bcrypt is supported");
+    check(sha::crypto::needs_rehash(bcrypt), "bcrypt needs rehash");
+    check(sha::crypto::verify_password("password", bcrypt) == PasswordCheck::Match,
+          "bcrypt password matches");
+    check(sha::crypto::verify_password("wrong", bcrypt) == PasswordCheck::Mismatch,
+          "bcrypt wrong password mismatches");
+
+    struct Pbkdf2Case {
+        const char* encoded;
+        const char* name;
+    };
+    const Pbkdf2Case cases[] = {
+        {"$pbkdf2-sha256$4096$MDEyMzQ1Njc4OWFiY2RlZg$"
+         "eYNULt5XDkTjCVlpdxxQOrTvQPPVEPZGsykAbSrSnSQ",
+         "passlib pbkdf2-sha256"},
+        {"$pbkdf2-sha512$4096$MDEyMzQ1Njc4OWFiY2RlZg$"
+         "9w7F3mnhvP2bON0pY/uSUKFQM4k0t6r2EyEQZeFOT07uq6JruC3KEex4tRXXpa2E33lqiE9fhf7FgE9/"
+         "5Sko/g",
+         "passlib pbkdf2-sha512"},
+        {"pbkdf2_sha256$4096$abcdefghijkl$QDDN7NCvWDbRQbboy81ksHwjANNsS28KUpzAnVNJsKI",
+         "django pbkdf2_sha256"},
+        {"pbkdf2_sha512$4096$abcdefghijkl$"
+         "36GHEEIIpGJF1DDLR6hznOdWYHRt8iJwgbNcgRgweGSvJoJPX4qc6OZsTw9fs6jhcBZBxfGhwxialIKzb2uavA",
+         "django pbkdf2_sha512"},
+    };
+
+    for (const Pbkdf2Case& item : cases) {
+        check(sha::crypto::is_supported_hash(item.encoded), "pbkdf2 is supported", item.name);
+        check(sha::crypto::needs_rehash(item.encoded), "pbkdf2 needs rehash", item.name);
+        check(sha::crypto::verify_password("secret", item.encoded) == PasswordCheck::Match,
+              "pbkdf2 password matches", item.name);
+        check(sha::crypto::verify_password("Secret", item.encoded) == PasswordCheck::Mismatch,
+              "pbkdf2 is case sensitive", item.name);
+    }
 }
 
 void test_needs_rehash() {
@@ -151,6 +203,7 @@ int main() {
     test_unique_salts();
     test_unicode_and_long_passwords();
     test_unsupported_hashes();
+    test_legacy_hashes();
     test_needs_rehash();
     test_base64url();
     test_sha256();

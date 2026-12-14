@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         libargon2-dev \
         libboost-dev \
+        libcrypt-dev \
         libmariadb-dev \
         libpq-dev \
         libsqlite3-dev \
@@ -31,6 +32,7 @@ FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         libargon2-1 \
+        libcrypt1 \
         libmariadb3 \
         libpq5 \
         libsqlite3-0 \

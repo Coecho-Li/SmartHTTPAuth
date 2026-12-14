@@ -16,7 +16,8 @@ proxies application traffic.
 `run`, `hash-password`, `init-db`, `user add|passwd|email|list|disable|enable|reset-totp|import`, `session list|revoke`, `key rotate-ticket`), path
 policy engine (normalization, prefix matching, inheritance, `::allow_relax`,
 ACL), TOML config loading with startup validation, example configs, Argon2id
-password hashing, SQLite/MySQL user stores with CSV/TXT/inline sources,
+password hashing with verification of legacy bcrypt/PBKDF2 hashes,
+SQLite/MySQL user stores with CSV/TXT/inline sources,
 server-side sessions with sliding expiry and remember-me, the HTTP listener
 (`/_auth` validation, `/auth/login`, `/auth/logout`, `/auth/health`, Basic
 credentials for `basic` sites, identity headers), TOTP step-up (enrollment with
@@ -39,8 +40,7 @@ schema handling as SQLite and MySQL (`schema=` DSN option, parameter binding
 only). Hot reload swaps the live service without
 rebinding sockets, and the loopback admin console (`admin_listen`) covers
 sessions, users, audit, metrics and a validated raw-config editor. Remaining:
-the full CEL language, stateless/hybrid session backends and bcrypt/PBKDF2
-password migration.
+the full CEL language and stateless/hybrid session backends.
 
 ## Documentation
 

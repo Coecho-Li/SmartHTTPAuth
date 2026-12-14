@@ -395,6 +395,7 @@ LoginResult Service::login_password(const config::Site& site,
     }
 
     limiter_->reset(key);
+    maybe_rehash_password(site, *found, password, now);
 
     session::NewSession new_session;
     new_session.user_id = found->username_lower;
@@ -615,6 +616,7 @@ AuthzResult Service::authorize_basic(const config::Site& site,
     }
 
     limiter_->reset(key);
+    maybe_rehash_password(site, *found, password, now);
 
     policy::Evaluation evaluation;
     try {
@@ -681,6 +683,25 @@ store::SqlUserStore* Service::sql_store_for(const config::Site& site) {
         return nullptr;
     }
     return dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
+}
+
+void Service::maybe_rehash_password(const config::Site& site,
+                                   const users::User& user,
+                                   std::string_view password,
+                                   std::int64_t now) {
+    if (!crypto::needs_rehash(user.password_hash)) {
+        return;
+    }
+    auto* store = dynamic_cast<store::SqlUserStore*>(&source_for(site.ns));
+    if (store == nullptr) {
+        return;  // CSV/TXT/memory sources are read-only.
+    }
+    try {
+        store->set_password(user.username_lower, crypto::hash_password(password), now);
+    } catch (const std::exception&) {
+        // Upgrading is best effort: a failed write must not turn a correct
+        // password into a login failure, and the legacy hash stays usable.
+    }
 }
 
 int Service::add_factor(const config::Site& /*site*/,

@@ -2,12 +2,16 @@
 #include "crypto.hpp"
 
 #include <argon2.h>
+#ifdef SHA_HAVE_CRYPT
+#include <crypt.h>
+#endif
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <sys/random.h>
 
 #include <array>
 #include <cerrno>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -95,6 +99,193 @@ ArgonParams parse_params(std::string_view encoded) {
     return params;
 }
 
+bool is_bcrypt(std::string_view encoded) {
+    return starts_with(encoded, "$2a$") || starts_with(encoded, "$2b$") ||
+           starts_with(encoded, "$2y$");
+}
+
+bool is_pbkdf2(std::string_view encoded) {
+    return starts_with(encoded, "$pbkdf2-sha256$") ||
+           starts_with(encoded, "$pbkdf2-sha512$") ||
+           starts_with(encoded, "pbkdf2_sha256$") || starts_with(encoded, "pbkdf2_sha512$");
+}
+
+int base64_value(char c) {
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A';
+    }
+    if (c >= 'a' && c <= 'z') {
+        return c - 'a' + 26;
+    }
+    if (c >= '0' && c <= '9') {
+        return c - '0' + 52;
+    }
+    if (c == '+' || c == '.') {
+        return 62;  // passlib's adapted base64 uses '.' for '+'
+    }
+    if (c == '/' || c == '-' || c == '_') {
+        return 63;
+    }
+    return -1;
+}
+
+// Decodes standard base64, URL base64 or passlib's adapted base64 ('.' for
+// '+'), with or without padding. Returns false on any invalid input.
+bool base64_decode_any(std::string_view text, std::string* out) {
+    out->clear();
+    unsigned int accumulator = 0;
+    int bits = 0;
+    for (const char raw : text) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (c == '=') {
+            break;
+        }
+        if (std::isspace(c) != 0) {
+            continue;
+        }
+        const int value = base64_value(static_cast<char>(c));
+        if (value < 0) {
+            return false;
+        }
+        // Keep only the bits that can still contribute to a byte; without
+        // this mask the accumulator would eventually overflow.
+        accumulator = ((accumulator << 6) | static_cast<unsigned int>(value)) & 0xffffu;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out->push_back(static_cast<char>((accumulator >> bits) & 0xffu));
+        }
+    }
+    // Six leftover bits mean the input length is not valid base64.
+    return bits < 6;
+}
+
+PasswordCheck verify_bcrypt(std::string_view password, std::string_view encoded) {
+#ifdef SHA_HAVE_CRYPT
+    // A bcrypt hash is exactly 60 characters; anything else cannot be
+    // verified even though the prefix looks right.
+    if (encoded.size() != 60) {
+        return PasswordCheck::Unsupported;
+    }
+    const std::string key(password);
+    const std::string setting(encoded);
+    struct crypt_data data {};
+    const char* result = crypt_r(key.c_str(), setting.c_str(), &data);
+    if (result == nullptr || result[0] == '*') {
+        return PasswordCheck::Unsupported;  // malformed salt or unsupported variant
+    }
+    return constant_time_equal(result, encoded) ? PasswordCheck::Match
+                                                : PasswordCheck::Mismatch;
+#else
+    (void)password;
+    (void)encoded;
+    return PasswordCheck::Unsupported;
+#endif
+}
+
+bool parse_unsigned(std::string_view text, unsigned long* value) {
+    // PBKDF2 iteration counts: reject anything above this cap so a hostile
+    // hash value cannot turn one login into an unbounded CPU burn.
+    constexpr unsigned long kMaxRounds = 10'000'000UL;
+    if (text.empty()) {
+        return false;
+    }
+    unsigned long parsed = 0;
+    for (const char raw : text) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (std::isdigit(c) == 0) {
+            return false;
+        }
+        const unsigned long digit = static_cast<unsigned long>(c - '0');
+        if (parsed > (kMaxRounds - digit) / 10) {
+            return false;
+        }
+        parsed = parsed * 10 + digit;
+    }
+    if (parsed == 0) {
+        return false;
+    }
+    *value = parsed;
+    return true;
+}
+
+PasswordCheck verify_pbkdf2(std::string_view password, std::string_view encoded) {
+    // Two encodings are accepted:
+    //   passlib: $pbkdf2-<sha256|sha512>$<rounds>$<salt>$<checksum>
+    //   Django:  pbkdf2_<sha256|sha512>$<rounds>$<salt>$<checksum>
+    // Passlib base64-encodes the salt with its adapted alphabet ('.' instead
+    // of '+'); Django stores the salt literally and base64-encodes the
+    // checksum with the standard alphabet.
+    bool passlib = false;
+    std::string_view rest = encoded;
+    if (starts_with(rest, "$pbkdf2-")) {
+        passlib = true;
+        rest.remove_prefix(std::strlen("$pbkdf2-"));
+    } else if (starts_with(rest, "pbkdf2_")) {
+        rest.remove_prefix(std::strlen("pbkdf2_"));
+    } else {
+        return PasswordCheck::Unsupported;
+    }
+
+    std::string_view parts[4];
+    for (int index = 0; index < 3; ++index) {
+        const std::size_t pos = rest.find('$');
+        if (pos == std::string_view::npos) {
+            return PasswordCheck::Unsupported;
+        }
+        parts[index] = rest.substr(0, pos);
+        rest.remove_prefix(pos + 1);
+    }
+    parts[3] = rest;
+    if (parts[2].empty() || parts[3].empty() || parts[2].size() > 512 ||
+        parts[3].size() > 256) {
+        return PasswordCheck::Unsupported;
+    }
+
+    const EVP_MD* digest = nullptr;
+    if (parts[0] == "sha256") {
+        digest = EVP_sha256();
+    } else if (parts[0] == "sha512") {
+        digest = EVP_sha512();
+    }
+    if (digest == nullptr) {
+        return PasswordCheck::Unsupported;
+    }
+
+    unsigned long rounds = 0;
+    if (!parse_unsigned(parts[1], &rounds)) {
+        return PasswordCheck::Unsupported;
+    }
+
+    std::string salt;
+    if (passlib) {
+        if (!base64_decode_any(parts[2], &salt)) {
+            return PasswordCheck::Unsupported;
+        }
+    } else {
+        salt.assign(parts[2]);
+    }
+
+    std::string checksum;
+    if (!base64_decode_any(parts[3], &checksum)) {
+        return PasswordCheck::Unsupported;
+    }
+    if (salt.empty() || salt.size() > 256 || checksum.empty() || checksum.size() > 128) {
+        return PasswordCheck::Unsupported;
+    }
+
+    std::string derived(checksum.size(), '\0');
+    if (PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()),
+                          reinterpret_cast<const unsigned char*>(salt.data()),
+                          static_cast<int>(salt.size()), static_cast<int>(rounds), digest,
+                          static_cast<int>(derived.size()),
+                          reinterpret_cast<unsigned char*>(derived.data())) != 1) {
+        return PasswordCheck::Unsupported;
+    }
+    return constant_time_equal(derived, checksum) ? PasswordCheck::Match
+                                                  : PasswordCheck::Mismatch;
+}
+
 }  // namespace
 
 std::string hash_password(std::string_view password) {
@@ -120,6 +311,12 @@ PasswordCheck verify_password(std::string_view password, std::string_view encode
     if (!is_supported_hash(encoded)) {
         return PasswordCheck::Unsupported;
     }
+    if (is_bcrypt(encoded)) {
+        return verify_bcrypt(password, encoded);
+    }
+    if (is_pbkdf2(encoded)) {
+        return verify_pbkdf2(password, encoded);
+    }
 
     argon2_type type = Argon2_id;
     if (starts_with(encoded, "$argon2i$")) {
@@ -141,7 +338,7 @@ PasswordCheck verify_password(std::string_view password, std::string_view encode
 
 bool is_supported_hash(std::string_view encoded) {
     return starts_with(encoded, "$argon2id$") || starts_with(encoded, "$argon2i$") ||
-           starts_with(encoded, "$argon2d$");
+           starts_with(encoded, "$argon2d$") || is_bcrypt(encoded) || is_pbkdf2(encoded);
 }
 
 bool needs_rehash(std::string_view encoded) {

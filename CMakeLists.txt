@@ -39,6 +39,10 @@ find_package(Boost 1.74 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
 find_package(Threads REQUIRED)
 
+# Optional: verify legacy bcrypt hashes. Linux libc6-dev pulls libcrypt-dev
+# in, so this is normally available; without it bcrypt stays unsupported.
+find_library(CRYPT_LIBRARY crypt)
+
 add_library(sha_core STATIC
     src/admin.cpp
     src/auth.cpp
@@ -78,6 +82,12 @@ target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY}
     PostgreSQL::PostgreSQL OpenSSL::Crypto OpenSSL::SSL Boost::headers Threads::Threads)
+if(CRYPT_LIBRARY)
+    target_link_libraries(sha_core PUBLIC ${CRYPT_LIBRARY})
+    target_compile_definitions(sha_core PRIVATE SHA_HAVE_CRYPT=1)
+else()
+    message(WARNING "libcrypt not found; bcrypt hashes will be reported as unsupported")
+endif()
 if(MARIADB_INCLUDE_DIR)
     target_include_directories(sha_core PRIVATE ${MARIADB_INCLUDE_DIR})
 endif()

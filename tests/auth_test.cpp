@@ -683,6 +683,64 @@ void test_host_and_cookie() {
     check(service.cookie_name(no_group) == "sha_corp", "cookie name falls back to the namespace");
 }
 
+void test_legacy_hash_rehashed_on_login() {
+    const fs::path root = fs::temp_directory_path() /
+                          ("sha-auth-legacy-" + std::to_string(::getpid()));
+    std::error_code stale;
+    fs::remove_all(root, stale);
+    fs::create_directories(root);
+    const std::string user_db = (root / "users.db").string();
+    const std::string system_db = (root / "system.db").string();
+    const std::string bcrypt =
+        "$2b$10$abcdefghijklmnopqrstuu5Lo0g67CiD3M4RpN1BmBb4Crp5w7dbK";
+
+    {
+        const auto store = sha::store::open_sqlite_user_store(user_db, "legacy");
+        auto insert = store->database().prepare(
+            "INSERT INTO users (id, username, username_lower, password_hash, email, "
+            "email_verified, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, 0, "
+            "0, 1, 1)");
+        insert->bind(1, "u-legacy").bind(2, "Legacy").bind(3, "legacy").bind(4, bcrypt);
+        insert->step();
+    }
+
+    sha::config::Config config;
+    sha::config::Namespace ns;
+    ns.name = "legacy";
+    ns.type = sha::config::NamespaceType::Mixed;
+    ns.store = sha::config::Store::Sqlite;
+    ns.dsn = user_db;
+    config.namespaces.emplace("legacy", ns);
+
+    sha::config::Site site;
+    site.id = "legacy";
+    site.hosts = {"legacy.example"};
+    site.mode = sha::config::SiteMode::Mixed;
+    site.ns = "legacy";
+    site.policy = sha::policy::build(0, {});
+    config.sites.push_back(site);
+    config.points = {{"password", 2}};
+
+    sha::auth::Service service(config, sha::store::open_sqlite_system_store(system_db));
+    const auto login = service.login_password(site, "legacy", "password",
+                                              context("10.0.0.11"), 1'700'000'000'000);
+    check(login.status == sha::auth::LoginStatus::Ok, "a legacy bcrypt login succeeds");
+
+    const auto store = sha::store::open_sqlite_user_store(user_db, "legacy");
+    const auto user = store->find("legacy");
+    check(user.has_value(), "the upgraded user is still present");
+    if (user.has_value()) {
+        check(user->password_hash.rfind("$argon2id$", 0) == 0,
+              "the legacy hash is replaced with Argon2id", user->password_hash);
+        check(sha::crypto::verify_password("password", user->password_hash) ==
+                  sha::crypto::PasswordCheck::Match,
+              "the upgraded hash still verifies the password");
+    }
+
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
 }  // namespace
 
 void test_audit_file() {
@@ -726,6 +784,7 @@ int main() {
     test_password_reset_email();
     test_password_reset();
     test_password_change_and_unbind();
+    test_legacy_hash_rehashed_on_login();
     test_audit_file();
 
     if (failures != 0) {

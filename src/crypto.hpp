@@ -26,6 +26,7 @@ std::string hash_password(std::string_view password);
 PasswordCheck verify_password(std::string_view password, std::string_view encoded);
 
 // True when an encoded hash is not Argon2id or uses weaker parameters.
+// Legacy bcrypt/PBKDF2 values always need a rehash.
 bool needs_rehash(std::string_view encoded);
 
 // True when verify_password can handle the encoding at all.
