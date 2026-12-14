@@ -44,7 +44,7 @@ struct Fixture {
         static int counter = 0;
         root = fs::temp_directory_path() /
                ("sha-system-cli-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
-        fs::create_directories(root);
+        fs::create_directories(root / "sites.d");
         main = root / "config.toml";
 
         std::ofstream out(main, std::ios::binary | std::ios::trunc);
@@ -115,7 +115,11 @@ void test_key_rotate() {
     check(sha::run_key_command(rotate) == 0, "key rotate-ticket writes a new key");
 
     const fs::path path = fixture.root / "ticket.key";
-    check(fs::exists(path), "the ticket key exists");
+    const bool exists = fs::exists(path);
+    check(exists, "the ticket key exists");
+    if (!exists) {
+        return;
+    }
     check(fs::file_size(path) == 32, "the ticket key is 32 bytes");
 
     struct stat info {};
