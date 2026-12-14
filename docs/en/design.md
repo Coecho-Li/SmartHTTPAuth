@@ -242,9 +242,13 @@ match = "email_verified && (groups.contains(\"staff\") || role == \"admin\")"
   same way whether or not the account exists. The link looks like
   `/auth/reset?site=<site>&token=<random>`, is valid for ten minutes and works once.
   Only the SHA-256 hash of the token is stored; a successful reset deletes every
-  session of the account and all other pending tokens.
-  It is available on `mixed` sites with `[smtp]` configured; the link base is
-  `server.public_url` when set, otherwise the site's first `hosts` entry.
+  session of the account and all other pending tokens, and a repeat submission
+  inside 60 seconds keeps the link that is already in flight.
+  It is available on `mixed` sites with `[smtp]` configured. The link base comes
+  only from operator configuration: `server.public_url` when set, otherwise
+  `https://<the site's first hosts entry>`. Request headers are never used, so a
+  forged `X-Forwarded-Host` cannot point a token-bearing link at an attacker.
+  An HTTP-only site must set `public_url` explicitly.
 - Self-service account page `/auth/manage`: change password (with an optional "sign out other devices", unchecked by default), unbind TOTP,
   regenerate recovery codes. The page threshold follows the rule for that path (`manage_path`) in the site policy.
 - Disabling a user immediately deletes all of that user's sessions.

@@ -1156,6 +1156,8 @@ std::string mail_base_url(const config::Config& config, const config::Site& site
 }
 
 constexpr std::chrono::minutes kResetTokenTtl{10};
+// A double submit must not invalidate the link that is already in flight.
+constexpr std::chrono::seconds kResetResendCooldown{60};
 
 // Percent-encodes a query value. The reset token is base64url, but the site id
 // comes from a file name, so it still needs escaping.
@@ -1227,6 +1229,21 @@ PasswordResetRequestResult Service::request_password_reset(const config::Site& s
         // Unknown/ineligible accounts still look successful to the caller.
         result.status = PasswordResetRequestResult::Status::Ok;
         return result;
+    }
+
+    // A double submit inside the cooldown keeps the pending link: replacing it
+    // would break the mail that is already on its way.
+    try {
+        const auto pending = store->find_reset_token_for_user(user->id);
+        if (pending.has_value() && now - pending->created_at <
+                                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            kResetResendCooldown)
+                                            .count()) {
+            result.status = PasswordResetRequestResult::Status::Ok;
+            return result;
+        }
+    } catch (const std::exception&) {
+        // Fall through: sending a fresh link is still correct.
     }
 
     // A second request inside the limiter window can still replace the link;

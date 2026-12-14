@@ -267,10 +267,15 @@ void test_mutations() {
     third.created_at = 12000;
     third.expires_at = 60000;
     store->insert_reset_token(third);
+    const auto pending = store->find_reset_token_for_user("u1");
+    check(pending.has_value() && pending->token_hash == "reset-three",
+          "the newest pending link is found by user");
     check(store->consume_reset_token("reset-three", 13000) == std::optional<std::string>("u1"),
           "a fresh reset link is redeemed");
     check(!store->consume_reset_token("reset-three", 14000).has_value(),
           "a redeemed reset link cannot be replayed");
+    check(!store->find_reset_token_for_user("u1").has_value(),
+          "a used link is not pending any more");
 
     check(store->set_disabled("alice", true, 3000), "set_disabled updates");
     alice = store->find("alice");

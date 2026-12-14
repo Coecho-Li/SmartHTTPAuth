@@ -138,6 +138,10 @@ class SqlUserStore final : public users::UserSource {
     // token used in the same statement, so a replayed link is refused even
     // when two requests race.
     std::optional<ResetTokenRecord> find_reset_token(std::string_view token_hash) const;
+    // Newest unused, unexpired token of a user. Used to keep a freshly sent
+    // link alive when the form is submitted twice.
+    std::optional<ResetTokenRecord> find_reset_token_for_user(
+        std::string_view user_id) const;
     void insert_reset_token(const ResetTokenRecord& record);
     std::optional<std::string> consume_reset_token(std::string_view token_hash,
                                                    std::int64_t now);

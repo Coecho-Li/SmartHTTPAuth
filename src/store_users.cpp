@@ -643,6 +643,24 @@ std::optional<ResetTokenRecord> SqlUserStore::find_reset_token(
     return record;
 }
 
+std::optional<ResetTokenRecord> SqlUserStore::find_reset_token_for_user(
+    std::string_view user_id) const {
+    std::lock_guard lock(mutex_);
+    auto statement = database_->prepare(
+        "SELECT token_hash, user_id, expires_at, created_at FROM reset_tokens "
+        "WHERE user_id = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1");
+    statement->bind(1, user_id);
+    if (!statement->step()) {
+        return std::nullopt;
+    }
+    ResetTokenRecord record;
+    record.token_hash = statement->column_text(0);
+    record.user_id = statement->column_text(1);
+    record.expires_at = statement->column_int(2);
+    record.created_at = statement->column_int(3);
+    return record;
+}
+
 void SqlUserStore::insert_reset_token(const ResetTokenRecord& record) {
     std::lock_guard lock(mutex_);
     // Only the newest link may work, and expired rows are of no use to anyone.

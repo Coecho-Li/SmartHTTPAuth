@@ -551,6 +551,70 @@ void test_password_change_and_unbind() {
           "the current session is kept");
 }
 
+void test_password_reset_email() {
+    Fixture fixture;
+    sha::test::FakeSmtpServer server;
+    sha::config::Config config = fixture.make_config();
+    config.server.data_dir = fixture.root.string();
+    config.smtp = sha::config::Smtp{};
+    config.smtp->host = "127.0.0.1";
+    config.smtp->port = server.port();
+    config.smtp->from = "noreply@example.com";
+    config.smtp->starttls = false;
+
+    {
+        const auto store = sha::store::open_sqlite_user_store(
+            (fixture.root / "users.db").string(), "corp");
+        check(store->set_email("alice", "alice@example.com", true, 1), "mailbox is set");
+    }
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const sha::config::Site& site = service.config().sites.front();
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto unknown =
+        service.request_password_reset(site, "nobody@example.com", context("10.0.0.70"), now);
+    check(unknown.status == sha::auth::PasswordResetRequestResult::Status::Ok,
+          "an unknown account answers like a known one");
+
+    const auto requested = service.request_password_reset(
+        site, "Alice@Example.com", context("10.0.0.71"), now + 1);
+    check(requested.status == sha::auth::PasswordResetRequestResult::Status::Ok,
+          "the reset request is accepted", requested.detail);
+
+    const std::string raw = server.finish();
+    check(raw.find("To: <alice@example.com>\n") != std::string::npos,
+          "the reset message goes to the verified mailbox");
+    const std::string body = sha::test::decoded_body(raw);
+    const std::string marker = "/auth/reset?site=blog&token=";
+    const std::size_t at = body.find(marker);
+    check(at != std::string::npos, "the message carries the reset link", body);
+    std::string token;
+    if (at != std::string::npos) {
+        std::size_t i = at + marker.size();
+        while (i < body.size()) {
+            const unsigned char c = static_cast<unsigned char>(body[i]);
+            if (!std::isalnum(c) && c != '-' && c != '_') {
+                break;
+            }
+            token.push_back(body[i]);
+            ++i;
+        }
+    }
+    check(!token.empty(), "the link carries a token");
+
+    // The second request inside the cooldown must not replace the link.
+    const auto again =
+        service.request_password_reset(site, "alice", context("10.0.0.72"), now + 2);
+    check(again.status == sha::auth::PasswordResetRequestResult::Status::Ok,
+          "a double submit is accepted");
+
+    const auto reset = service.reset_password(site, token, "brand-new-secret",
+                                              context("10.0.0.73"), now + 3);
+    check(reset.status == sha::auth::PasswordResetResult::Status::Ok,
+          "the first link still works after a double submit", reset.detail);
+}
+
 void test_password_reset() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
@@ -659,6 +723,7 @@ int main() {
     test_host_and_cookie();
     test_step_up();
     test_email_otp();
+    test_password_reset_email();
     test_password_reset();
     test_password_change_and_unbind();
     test_audit_file();
