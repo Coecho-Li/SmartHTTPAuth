@@ -355,7 +355,7 @@ password_env = "SHA_SMTP_PASSWORD"
 ### 7.4 Passwords
 
 - Argon2id is the default and only hash produced; Argon2i/Argon2d legacy hashes can be verified and are rehashed after a successful login. bcrypt / PBKDF2 migration is not implemented.
-- Minimum 8 characters, configurable per namespace; no complexity enforcement.
+- Global default is 8 characters (`[security] password_min_length`), overridable per namespace; no complexity enforcement.
 - Usernames are case-insensitive; display preserves the original form.
 
 ## 8. Sessions and SSO

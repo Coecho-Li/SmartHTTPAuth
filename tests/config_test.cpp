@@ -177,6 +177,7 @@ dsn = "/tmp/corp.db"
 [namespaces.legacy]
 type = "basic"
 driver = "csv"
+password_min_length = 6
 path = "/tmp/legacy.csv"
 columns = { username = "login", password = "hash", groups = "roles" }
 
@@ -244,6 +245,9 @@ default = 0
 
     const auto* legacy = config.find_namespace("legacy");
     check(legacy != nullptr, "legacy namespace exists");
+    check(legacy->password_min_length == 6, "a namespace may override the minimum");
+    check(config.find_namespace("corp")->password_min_length == 10,
+          "namespaces inherit the global minimum");
     check(legacy->columns.at("username") == "login", "csv column mapping");
 
     const auto* solo = config.find_namespace("solo");

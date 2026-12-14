@@ -28,7 +28,7 @@ variable, declared with `env SHA_TICKET_DIR;` in the main context):
 | Path | Contents |
 |---|---|
 | `ticket.key` | 32-byte HMAC key, mode 0600. Share it between instances. |
-| `policy/<site>.json` | Policy snapshot: thresholds, ACLs, identity headers, TTL and freshness. |
+| `policy/<site>.json` | Policy snapshot: thresholds, ACLs, identity headers, TTL, freshness and the SSO cookie domain. |
 
 The script reloads both files when their mtime changes, so new policies need
 no nginx reload; replacing the script itself still needs `nginx -s reload`.

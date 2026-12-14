@@ -515,6 +515,8 @@ void parse_namespaces(const toml::table& root, Config& config, Errors& errors) {
             continue;
         }
         ns.type = *parsed_type;
+        // The global minimum is the default; a namespace may override it.
+        ns.password_min_length = config.security.password_min_length;
 
         if (auto length = get_int(*table, "password_min_length", where, errors)) {
             if (*length < 1 || *length > 256) {

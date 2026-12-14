@@ -355,7 +355,7 @@ password_env = "SHA_SMTP_PASSWORD"
 ### 7.4 密码
 
 - 默认且唯一支持的密码哈希是 Argon2id；可校验 Argon2i/Argon2d 旧哈希，并在登录成功后按需重哈希。bcrypt / PBKDF2 迁移尚未实现。
-- 最短 8 位，可在命名空间配置；不做复杂度强制。
+- 全局默认最短 8 位（`[security] password_min_length`），命名空间可覆盖；不做复杂度强制。
 - 用户名不区分大小写，显示保留原样。
 
 ## 8. 会话与 SSO
