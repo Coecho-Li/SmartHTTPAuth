@@ -47,6 +47,9 @@ the full CEL language and stateless/hybrid session backends.
 Chinese documents are the primary source; English translations live under
 `docs/en/`.
 
+- [Installation](docs/installation.md) ([English](docs/en/installation.md))
+- [Operations](docs/operations.md) ([English](docs/en/operations.md))
+- [Security operations](docs/security.md) ([English](docs/en/security.md))
 - [Design](docs/design.md) ([English](docs/en/design.md))
 - [Architecture](dev-docs/architecture.md) ([English](docs/en/architecture.md))
 - [Decisions](dev-docs/decisions.md) ([English](docs/en/decisions.md))
