@@ -106,6 +106,8 @@ struct Fixture {
             {"X-Auth-Ns", "{namespace}/{mode}"},
         };
         config.sites.push_back(site);
+        config.sso_groups.emplace("corp-sso",
+                                  sha::config::SsoGroup{"corp-sso", ".example.com"});
 
         config.points = {{"password", 2}};
         config.security.rate_limit_attempts = 3;
@@ -133,6 +135,13 @@ void test_login_and_authorize() {
     Fixture fixture;
     sha::auth::Service service(fixture.make_config(), fixture.system);
     const std::int64_t now = 1'700'000'000'000;
+
+    check(service.cookie_domain(fixture.site()) == ".example.com",
+          "the SSO group domain is applied to the cookie");
+    sha::config::Site host_only = fixture.site();
+    host_only.sso_group.reset();
+    check(service.cookie_domain(host_only).empty(),
+          "sites without an SSO group keep host-only cookies");
     const auto ctx = context("10.0.0.1");
 
     const auto login = service.login_password(fixture.site(), "ALICE", "alice-secret", ctx, now);
@@ -220,6 +229,29 @@ void test_enumeration_protection() {
     check(basic.status == sha::auth::AuthzStatus::LoginRequired,
           "basic auth does not disclose a disabled account");
     check(basic.detail == "bad password", "basic detail is generic", basic.detail);
+}
+
+void test_sso_shares_sessions() {
+    Fixture fixture;
+    sha::auth::Service service(fixture.make_config(), fixture.system);
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto login = service.login_password(fixture.site(), "Alice", "alice-secret",
+                                              context("10.0.0.30"), now);
+    check(login.status == sha::auth::LoginStatus::Ok, "SSO login succeeds");
+
+    sha::config::Site sibling = fixture.site();
+    sibling.id = "www";
+    sibling.hosts = {"www.example"};
+    check(service.cookie_name(sibling) == service.cookie_name(fixture.site()),
+          "sites in one SSO group share the cookie name");
+    check(service.cookie_domain(sibling) == ".example.com",
+          "the sibling gets the same cookie domain");
+
+    const auto authz = service.authorize(sibling, login.session_id, "/staff",
+                                         context("10.0.0.31"), now + 1000);
+    check(authz.status == sha::auth::AuthzStatus::Allow,
+          "a session created on one site is honoured by its sibling", authz.detail);
 }
 
 void test_acls() {
@@ -555,6 +587,7 @@ int main() {
     test_login_and_authorize();
     test_bad_credentials_and_disabled();
     test_enumeration_protection();
+    test_sso_shares_sessions();
     test_acls();
     test_rate_limit();
     test_host_and_cookie();

@@ -377,7 +377,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 - Sites share a cookie only when they declare the same `sso_group`; undeclared/empty means independent.
 - Sites in the same group must belong to the same namespace, otherwise startup fails.
-- The group domain is declared in the global configuration:
+- The group domain is declared in the global configuration; the cookie carries the matching `Domain` attribute so it is shared across subdomains, and renewed ticket cookies preserve it:
 
 ```toml
 [sso.corp]

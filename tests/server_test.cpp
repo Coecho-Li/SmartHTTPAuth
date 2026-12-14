@@ -212,6 +212,7 @@ struct Fixture {
         site.hosts = {"blog.example"};
         site.mode = sha::config::SiteMode::Mixed;
         site.ns = "corp";
+        site.sso_group = "corp";
         site.policy = sha::policy::build(0, {private_rule, admin_rule, ops_rule, staff_rule});
         site.identity_headers = {
             {"X-Auth-User", "{user}"},
@@ -219,6 +220,7 @@ struct Fixture {
             {"X-Auth-Score", "{score}"},
         };
         config.sites.push_back(site);
+        config.sso_groups.emplace("corp", sha::config::SsoGroup{"corp", ".example.com"});
 
         config.points = {{"password", 2}};
         config.server.listen = "tcp:127.0.0.1:0";
@@ -282,6 +284,9 @@ void test_login_flow() {
     check(!session.empty(), "login sets the session cookie");
     check(header(login, http::field::set_cookie).find("Max-Age=") != std::string::npos,
           "remember me sets a max age");
+    check(header(login, http::field::set_cookie).find("Domain=.example.com") !=
+              std::string::npos,
+          "the SSO domain is set on the session cookie");
 
     // Authorized request, score reaches /private (2 >= 2).
     const auto ok = send(target, http::verb::get, "/_auth", "",
@@ -324,6 +329,9 @@ void test_login_flow() {
                              {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
     check(logout.result() == http::status::found, "logout redirects");
     check(set_cookie_value(logout, "sha_corp").empty(), "logout clears the cookie");
+    check(header(logout, http::field::set_cookie).find("Domain=.example.com") !=
+              std::string::npos,
+          "logout clears the domain cookie too");
     const auto after_logout = send(target, http::verb::get, "/_auth", "",
                                    {{"Host", "blog.example"},
                                     {"X-Original-URI", "/private"},

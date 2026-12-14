@@ -229,7 +229,8 @@ http::response<http::string_body> redirect_response(std::string location, unsign
 }
 
 std::string cookie_header(std::string_view name, std::string_view value, std::string_view path,
-                          std::optional<std::int64_t> max_age, bool secure, bool http_only) {
+                          std::optional<std::int64_t> max_age, bool secure, bool http_only,
+                          std::string_view domain = {}) {
     std::string cookie(name);
     cookie += '=';
     cookie += value;
@@ -238,6 +239,10 @@ std::string cookie_header(std::string_view name, std::string_view value, std::st
     if (max_age.has_value()) {
         cookie += "; Max-Age=";
         cookie += std::to_string(*max_age);
+    }
+    if (!domain.empty()) {
+        cookie += "; Domain=";
+        cookie += domain;
     }
     if (http_only) {
         cookie += "; HttpOnly";
@@ -1230,7 +1235,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                     step_up_needed ? "/auth/mfa?rd=" + url_encode(rd) : rd, version);
                 response.insert(http::field::set_cookie,
                                 cookie_header(service_->cookie_name(site), result.session_id, "/",
-                                              lifetime, secure, true));
+                                              lifetime, secure, true,
+                                              service_->cookie_domain(site)));
                 response.insert(http::field::set_cookie,
                                 cookie_header("sha_csrf", "", "/", 0, secure, true));
                 add_ticket_cookie(site, result.session_id, response, secure);
@@ -1297,7 +1303,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 .count());
         response.insert(http::field::set_cookie,
                         cookie_header(service_->ticket_cookie_name(site), *value, "/", lifetime,
-                                      secure, true));
+                                      secure, true, service_->cookie_domain(site)));
     }
 
     void fill_mfa_state(const config::Site& site, const users::User& user,
@@ -2078,7 +2084,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (!result.added_factor) {
             response.insert(http::field::set_cookie,
                             cookie_header(result.cookie_name, result.session_id, "/",
-                                          std::nullopt, secure, true));
+                                          std::nullopt, secure, true,
+                                          service_->cookie_domain(*site)));
         }
         add_ticket_cookie(*site, result.session_id, response, secure);
         return clear_state(response);
@@ -2096,11 +2103,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             const bool secure = request_is_secure(request);
             auto response = redirect_response(rd, version);
             response.set(http::field::set_cookie,
-                         cookie_header(service_->cookie_name(*site), "", "/", 0, secure, true));
+                         cookie_header(service_->cookie_name(*site), "", "/", 0, secure, true,
+                                       service_->cookie_domain(*site)));
             if (site->enforcement == config::Enforcement::Ticket) {
                 response.insert(
                     http::field::set_cookie,
-                    cookie_header(service_->ticket_cookie_name(*site), "", "/", 0, secure, true));
+                    cookie_header(service_->ticket_cookie_name(*site), "", "/", 0, secure, true,
+                                  service_->cookie_domain(*site)));
             }
             return response;
         }

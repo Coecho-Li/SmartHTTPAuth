@@ -98,6 +98,7 @@ const POLICY = {
     namespace: 'corp',
     mode: 'mixed',
     cookie: 'sha_corp',
+    domain: '.example.com',
     ttl: 900000,
     freshness: 86400000,
     default: 10,
@@ -172,6 +173,8 @@ if (r.variables.sha_new_ticket !== undefined) {
           'header filter emits the cookie', header);
     check(header.indexOf('HttpOnly') > 0 && header.indexOf('Secure') > 0,
           'cookie is HttpOnly and Secure', header);
+    check(header.indexOf('Domain=.example.com') > 0,
+          'the SSO domain is carried over', header);
 }
 check(access(ticket(payload({})), '/').variables.sha_new_ticket === undefined,
       'fresh tickets are not renewed');

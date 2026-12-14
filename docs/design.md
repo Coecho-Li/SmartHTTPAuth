@@ -377,7 +377,7 @@ password_env = "SHA_SMTP_PASSWORD"
 
 - 站点声明同名 `sso_group` 才共享 Cookie；未声明/留空则独立。
 - 同组站点必须属于同一命名空间，否则启动失败。
-- 组域名在全局配置中声明：
+- 组域名在全局配置中声明，Cookie 会带上对应的 `Domain` 属性，从而在子域间共享；`ticket` 模式的续签 Cookie 同样保留该属性：
 
 ```toml
 [sso.corp]

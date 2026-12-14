@@ -106,8 +106,10 @@ sha::config::Config sample_config() {
     site.mode = sha::config::SiteMode::Mixed;
     site.hosts = {"blog.example", "www.example"};
     site.enforcement = sha::config::Enforcement::Ticket;
+    site.sso_group = "corp";
     site.policy = sha::policy::build(10, {admin, audit, relaxed});
     site.identity_headers = {{"X-Auth-User", "{user}"}};
+    config.sso_groups.emplace("corp", sha::config::SsoGroup{"corp", ".example.com"});
     config.sites.push_back(site);
     return config;
 }
@@ -119,6 +121,8 @@ void test_policy_json() {
 
     check(json.find("\"cookie\":\"sha_corp_t\"") != std::string::npos,
           "ticket cookie name is derived", json);
+    check(json.find("\"domain\":\".example.com\"") != std::string::npos,
+          "sso cookie domain is exported", json);
     check(json.find("\"ttl\":300000") != std::string::npos, "ttl is exported in ms", json);
     check(json.find("\"freshness\":28800000") != std::string::npos,
           "freshness is exported in ms", json);

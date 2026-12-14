@@ -201,6 +201,14 @@ std::string policy_json(const config::Config& config,
     json += ",\"namespace\":" + json_string(site.ns);
     json += ",\"mode\":" + json_string(config::to_string(site.mode));
     json += ",\"cookie\":" + json_string(cookie_name(session_cookie));
+    std::string domain;
+    if (site.sso_group.has_value()) {
+        const auto group = config.sso_groups.find(*site.sso_group);
+        if (group != config.sso_groups.end()) {
+            domain = group->second.domain;
+        }
+    }
+    json += ",\"domain\":" + json_string(domain);
     json += ",\"ttl\":" +
             std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
                                config.ticket.ttl)

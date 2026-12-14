@@ -398,6 +398,10 @@ class Service {
     // Cookie shared by every site that uses the same sso_group/namespace.
     std::string cookie_name(const config::Site& site) const;
 
+    // Optional Domain attribute for the shared cookie. Sites without an
+    // sso_group (or with a group that declares no domain) stay host-only.
+    std::string cookie_domain(const config::Site& site) const;
+
     std::vector<std::pair<std::string, std::string>> identity_headers(const config::Site& site,
                                                                       const users::User& user,
                                                                       int score) const;

@@ -358,8 +358,19 @@ function filter(r) {
     if (!ticket) {
         return;
     }
+    let domain = '';
+    try {
+        domain = loadPolicy(r.variables.sha_site).domain || '';
+    } catch (error) {
+        // The policy was readable during access; if it vanished now, emit the
+        // host-only cookie rather than dropping the renewal.
+    }
     const name = r.variables.sha_ticket_cookie || 'sha_ticket';
-    let cookie = name + '=' + ticket + '; Path=/; HttpOnly; SameSite=Lax';
+    let cookie = name + '=' + ticket + '; Path=/';
+    if (domain) {
+        cookie += '; Domain=' + domain;
+    }
+    cookie += '; HttpOnly; SameSite=Lax';
     if (r.variables.scheme === 'https') {
         cookie += '; Secure';
     }

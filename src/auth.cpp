@@ -246,6 +246,14 @@ std::string Service::cookie_name(const config::Site& site) const {
     return name;
 }
 
+std::string Service::cookie_domain(const config::Site& site) const {
+    if (!site.sso_group.has_value()) {
+        return {};
+    }
+    const auto group = config_.sso_groups.find(*site.sso_group);
+    return group == config_.sso_groups.end() ? std::string() : group->second.domain;
+}
+
 int Service::password_points() const {
     const auto it = config_.points.find("password");
     return it == config_.points.end() ? 0 : it->second;
