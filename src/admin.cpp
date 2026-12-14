@@ -243,12 +243,6 @@ http::response<http::string_body> page(unsigned version, std::string_view title,
                          "text/html; charset=utf-8");
 }
 
-http::response<http::string_body> redirect(unsigned version, const std::string& location) {
-    auto response = make_response(http::status::see_other, version, "", "text/plain");
-    response.set(http::field::location, location);
-    return response;
-}
-
 http::response<http::string_body> error_page(unsigned version, http::status status,
                                              std::string_view message) {
     return make_response(status, version, layout("错误", "", message, "<p>请求失败。</p>"),

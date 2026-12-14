@@ -267,8 +267,8 @@ void test_mutations() {
     third.created_at = 12000;
     third.expires_at = 60000;
     store->insert_reset_token(third);
-    const auto pending = store->find_reset_token_for_user("u1");
-    check(pending.has_value() && pending->token_hash == "reset-three",
+    const auto pending_reset = store->find_reset_token_for_user("u1");
+    check(pending_reset.has_value() && pending_reset->token_hash == "reset-three",
           "the newest pending link is found by user");
     check(store->consume_reset_token("reset-three", 13000) == std::optional<std::string>("u1"),
           "a fresh reset link is redeemed");
@@ -411,9 +411,8 @@ void test_mysql_system_rates(const std::string& dsn) {
         auto database = sha::db::open_mysql(dsn);
         // The system store shares the `meta` table with the user store, so the
         // version marker has to go too or the migration would be a no-op.
-        for (const std::string& table :
-             {"sessions", "audit_log", "rate_limits", "meta"}) {
-            database->exec("DROP TABLE IF EXISTS " + table);
+        for (const char* table : {"sessions", "audit_log", "rate_limits", "meta"}) {
+            database->exec(std::string("DROP TABLE IF EXISTS ") + table);
         }
         sha::store::migrate_system_schema(*database);
         sha::store::migrate_system_schema(*database);  // idempotent
