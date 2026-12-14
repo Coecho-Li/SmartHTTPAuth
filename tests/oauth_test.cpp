@@ -7,6 +7,7 @@
 #include "runtime.hpp"
 #include "server.hpp"
 #include "store_system.hpp"
+#include "store_users.hpp"
 #include "ticket.hpp"
 #include "time_util.hpp"
 
@@ -627,6 +628,123 @@ void test_http_routes() {
 
 }  // namespace
 
+void test_mixed_oauth_factor() {
+    FakeProvider provider;
+    static int counter = 0;
+    const fs::path root = fs::temp_directory_path() /
+                          ("sha-oauth-factor-" + std::to_string(::getpid()) + "-" +
+                           std::to_string(counter++));
+    fs::create_directories(root);
+
+    const std::string user_db = (root / "users.db").string();
+    {
+        const auto store = sha::store::open_sqlite_user_store(user_db, "corp");
+        store->create_user("u-alice", "alice", sha::crypto::hash_password("alice-secret"),
+                           {"staff"}, 1);
+        store->create_user("u-bob", "bob", sha::crypto::hash_password("bob-secret"), {}, 1);
+    }
+    const auto system = std::shared_ptr<sha::store::SystemStore>(
+        sha::store::open_sqlite_system_store((root / "system.db").string()));
+
+    sha::config::Config config;
+    config.server.listen = "tcp:127.0.0.1:0";
+    config.server.data_dir = root.string();
+    config.server.public_url = "http://127.0.0.1:9999";
+
+    sha::config::Namespace ns;
+    ns.name = "corp";
+    ns.type = sha::config::NamespaceType::Mixed;
+    ns.store = sha::config::Store::Sqlite;
+    ns.dsn = user_db;
+    config.namespaces.emplace("corp", ns);
+
+    sha::config::Provider factor;
+    factor.name = "corp";
+    factor.authorize_url = "https://idp.example.com/authorize";
+    factor.token_url = provider.base_url() + "/token";
+    factor.userinfo_url = provider.base_url() + "/userinfo";
+    factor.client_id = "test-client";
+    factor.mode = sha::config::ProviderMode::Factor;
+    factor.points = 5;
+    config.providers.emplace("corp", factor);
+
+    sha::config::Site site;
+    site.id = "blog";
+    site.ns = "corp";
+    site.mode = sha::config::SiteMode::Mixed;
+    site.hosts = {"blog.example.com"};
+    site.methods = {"password", "oauth:corp"};
+    config.sites.push_back(site);
+    config.points = {{"password", 2}};
+    provider.expected_redirect = "http://127.0.0.1:9999/auth/oauth/callback";
+
+    sha::auth::Service service(std::move(config), system);
+    const sha::config::Site& active = service.config().sites.front();
+    const std::int64_t now = 1'700'000'000'000;
+    sha::auth::RequestContext context;
+    context.ip = "127.0.0.1";
+    context.user_agent = "test";
+
+    const auto login = service.login_password(active, "alice", "alice-secret", context, now);
+    check(login.status == sha::auth::LoginStatus::Ok, "password login for the OAuth factor",
+          login.detail);
+
+    const auto start =
+        service.begin_external_login(active, "corp", login.session_id, "/", now + 1);
+    check(start.status == sha::auth::OAuthStartResult::Status::Ok, "factor login starts",
+          start.detail);
+    const std::string query = start.url.substr(start.url.find('?') + 1);
+    const std::string state = query_value(query, "state");
+    provider.challenge = query_value(query, "code_challenge");
+
+    const auto linked = service.complete_external_login(
+        "good-code", state, start.state_cookie, login.session_id, context, now + 2);
+    check(linked.status == sha::auth::ExternalLoginResult::Status::Ok, "factor links",
+          linked.detail);
+    check(linked.added_factor, "the callback adds a factor instead of a new session");
+    check(linked.session_id == login.session_id, "the existing session is kept");
+
+    const auto authz = service.authorize(active, login.session_id, "/", context, now + 3);
+    check(authz.status == sha::auth::AuthzStatus::Allow, "the session still authorizes");
+    check(authz.session.score == 7, "password and OAuth points add up",
+          std::to_string(authz.session.score));
+    check(authz.session.factors.find("oauth:corp") != std::string::npos,
+          "the OAuth factor is recorded");
+
+    const auto user = sha::store::open_sqlite_user_store(user_db, "corp");
+    const auto identities = service.oauth_identities(active, *user->find("alice"));
+    check(identities.size() == 1 && identities.front().provider == "corp",
+          "the OAuth account is listed");
+
+    // The same external account cannot be rebound to a second local user.
+    const auto bob_login =
+        service.login_password(active, "bob", "bob-secret", context, now + 4);
+    check(bob_login.status == sha::auth::LoginStatus::Ok, "bob can log in");
+    const auto bob_start =
+        service.begin_external_login(active, "corp", bob_login.session_id, "/", now + 5);
+    const std::string bob_query = bob_start.url.substr(bob_start.url.find('?') + 1);
+    const std::string bob_state = query_value(bob_query, "state");
+    provider.challenge = query_value(bob_query, "code_challenge");
+    const auto collision = service.complete_external_login(
+        "good-code", bob_state, bob_start.state_cookie, bob_login.session_id, context, now + 6);
+    check(collision.status == sha::auth::ExternalLoginResult::Status::Rejected,
+          "an account already bound to another user is rejected", collision.detail);
+
+    const auto wrong_password = service.remove_oauth_identity(
+        active, login.session_id, "nope", identities.front().id, context, now + 7);
+    check(wrong_password.status == sha::auth::StepUpResult::Status::Invalid,
+          "unbinding requires the password");
+    const auto removed = service.remove_oauth_identity(
+        active, login.session_id, "alice-secret", identities.front().id, context, now + 8);
+    check(removed.status == sha::auth::StepUpResult::Status::Ok, "the binding is removed",
+          removed.detail);
+    check(service.oauth_identities(active, *user->find("alice")).empty(),
+          "no binding remains");
+
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 int main() {
     test_pkce();
     test_json();
@@ -635,6 +753,7 @@ int main() {
     test_match_denial();
     test_bad_provider_response();
     test_external_ticket();
+    test_mixed_oauth_factor();
     test_http_routes();
 
     if (failures != 0) {
