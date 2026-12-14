@@ -502,7 +502,7 @@ never re-enables a disabled account.
 - Logs: one line per event on stderr, text by default; `server.log_format = "json"` switches to JSON. Access lines carry `request_id`, `method`, `path` (without the query string, so OAuth codes/states never leak), `status`, `duration_ms`, `ip`, and `site`/`ns`/`user` when known; responses also carry `X-Request-Id`. 5xx responses log at `error`, 4xx at `warn`, everything else at `info`. Startup, shutdown and config reloads use the same logger.
 - Metrics: the admin console serves `GET /metrics` on loopback as Prometheus text. It currently exposes `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`, `authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`, `login_total` / `login_failed_total`, `step_up_total` / `step_up_failed_total`, `oauth_{start,ok,failed}_total`, `sessions_{created,revoked}_total`, `sessions_active` and `uptime_seconds`.
 - Audit is written to the system store; with `[audit] file` set, every entry is also appended as one JSON line (ts, event, outcome, user, site, IP, detail) for external collection.
-- HA: put the system store on a shared MySQL/PostgreSQL server (sessions and audit live there) so several instances share login state; with `rate_limit_backend = "database"` the login counters live in the system store as well and are shared; the default in-memory mode is single-instance only. Ticket mode, WebAuthn challenges and OAuth state use symmetric keys under `data_dir`; every instance must receive the same `ticket.key` / `webauthn.key` / `oauth.key`, or tickets and callbacks issued by one instance will fail on another. SQLite, in-memory rate limiting and local keys are single-instance only. `/auth/health` is suitable as a readiness probe; the metric counters are process-local and reset on restart.
+- HA: point `[system]` at a shared MySQL/PostgreSQL server (sessions and audit live there) so several instances share login state; with `rate_limit_backend = "database"` the login counters live in the system store as well and are shared; the default in-memory mode is single-instance only. Ticket mode, WebAuthn challenges and OAuth state use symmetric keys under `data_dir`; every instance must receive the same `ticket.key` / `webauthn.key` / `oauth.key`, or tickets and callbacks issued by one instance will fail on another. SQLite, in-memory rate limiting and local keys are single-instance only. `/auth/health` is suitable as a readiness probe; the metric counters are process-local and reset on restart.
 
 ## 14. Errors and responses
 
@@ -525,6 +525,11 @@ Identity headers are **not** sent by default; sites may configure the header nam
 listen = "unix:/run/smart-http-auth/auth.sock"
 admin_listen = "127.0.0.1:9091"
 log_format = "text"       # text | json
+
+[system]
+driver = "sqlite"         # sqlite | mysql | postgres
+# dsn = "/var/lib/smart-http-auth/system.db"   # sqlite path or network DSN
+# dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
 
 [session]
 backend = "server"        # only server for now; stateless/hybrid are unimplemented

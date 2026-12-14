@@ -103,6 +103,35 @@ void test_reload_swaps_the_service() {
           "data_dir survives the reload");
 }
 
+void test_custom_system_store_is_used() {
+    Fixture fixture;
+    const std::string text =
+        "[server]\n"
+        "listen = \"unix:" +
+        fixture.root.string() +
+        "/auth.sock\"\n"
+        "data_dir = \"" +
+        fixture.root.string() +
+        "\"\n"
+        "\n[system]\n"
+        "driver = \"sqlite\"\n"
+        "dsn = \"" +
+        fixture.root.string() +
+        "/shared-system.db\"\n"
+        "\n[points]\npassword = 5\n"
+        "\n[namespaces.corp]\ntype = \"mixed\"\ndriver = \"sqlite\"\n"
+        "dsn = \"" +
+        fixture.root.string() + "/corp.db\"\n";
+    write_file(fixture.main(), text);
+    write_file(fixture.sites / "blog.toml", Fixture::site());
+
+    sha::runtime::Manager manager(fixture.main().string());
+    check(fs::exists(fixture.root / "shared-system.db"),
+          "the configured system store is opened");
+    check(!fs::exists(fixture.root / "system.db"),
+          "the default system store is not created");
+}
+
 void test_failed_reload_keeps_the_old_service() {
     Fixture fixture;
     fixture.write_main();
@@ -153,6 +182,7 @@ void test_manager_without_a_path() {
 
 int main() {
     test_reload_swaps_the_service();
+    test_custom_system_store_is_used();
     test_failed_reload_keeps_the_old_service();
     test_manager_without_a_path();
 

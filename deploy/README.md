@@ -48,3 +48,11 @@ docker compose up --build
 多实例部署时把系统库换成共享的 MySQL/PostgreSQL，并让每个实例拿到相同的
 `data_dir/ticket.key`、`webauthn.key`、`oauth.key`。SQLite 和内存限速只适合单实例。
 `GET /auth/health` 可作为就绪探针，`GET /metrics` 在管理端提供 Prometheus 指标。
+
+```toml
+[system]
+driver = "postgres"
+dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
+```
+
+`[system]` 不配置时使用 `data_dir/system.db`；`mysql`/`postgres` 必须显式给 `dsn`。

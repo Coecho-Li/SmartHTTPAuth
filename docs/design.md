@@ -500,7 +500,7 @@ smart-http-auth version
 - 指标：管理端 `GET /metrics`（仅 loopback，Prometheus 文本）。当前包括 `smart_http_auth_http_{2xx,3xx,4xx,5xx}_total`、`authorize_{allow,login_required,forbidden,rate_limited,bad_request}_total`、`login_total` / `login_failed_total`、`step_up_total` / `step_up_failed_total`、`oauth_{start,ok,failed}_total`、`sessions_{created,revoked}_total`、`sessions_active`、`uptime_seconds`。
 - 审计写系统库；设置 `[audit] file` 后同时追加 JSON Lines 文件（一行一条，含 ts、event、
   outcome、用户、站点、IP、详情），便于外部收集。
-- HA：把系统库放到共享的 MySQL/PostgreSQL（会话与审计在那里），即可让多个实例共享登录状态；登录限速在 `rate_limit_backend = "database"` 时同样存系统库、跨实例共享，默认内存模式只适合单实例。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
+- HA：在 `[system]` 里把系统库指向共享的 MySQL/PostgreSQL（会话与审计在那里），即可让多个实例共享登录状态；登录限速在 `rate_limit_backend = "database"` 时同样存系统库、跨实例共享，默认内存模式只适合单实例。`ticket` 模式、WebAuthn 挑战与 OAuth state 使用 `data_dir` 下的对称密钥，多实例必须安全地复制同一份 `ticket.key` / `webauthn.key` / `oauth.key`，否则跨实例的票据和回调会校验失败。SQLite、内存限速和本地密钥只适合单实例。`/auth/health` 可直接用作就绪探针；指标计数器是进程内的，重启后归零。
 
 ## 14. 错误与响应
 
@@ -523,6 +523,11 @@ smart-http-auth version
 listen = "unix:/run/smart-http-auth/auth.sock"
 admin_listen = "127.0.0.1:9091"
 log_format = "text"       # text | json
+
+[system]
+driver = "sqlite"         # sqlite | mysql | postgres
+# dsn = "/var/lib/smart-http-auth/system.db"   # sqlite 路径或网络 DSN
+# dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
 
 [session]
 backend = "server"        # 目前仅 server；stateless/hybrid 未实现

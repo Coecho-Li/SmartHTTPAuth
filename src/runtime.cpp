@@ -11,7 +11,29 @@
 namespace sha::runtime {
 
 std::shared_ptr<store::SystemStore> open_system_store(const config::Config& config) {
+    switch (config.system.driver) {
+        case config::SystemStoreDriver::Mysql:
+            if (!config.system.dsn.has_value()) {
+                throw std::runtime_error("system.dsn is not configured");
+            }
+            return store::open_mysql_system_store(*config.system.dsn);
+        case config::SystemStoreDriver::Postgres:
+            if (!config.system.dsn.has_value()) {
+                throw std::runtime_error("system.dsn is not configured");
+            }
+            return store::open_postgres_system_store(*config.system.dsn);
+        case config::SystemStoreDriver::Sqlite:
+            break;
+    }
+
     std::error_code error;
+    if (config.system.dsn.has_value()) {
+        const std::filesystem::path path(*config.system.dsn);
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path(), error);
+        }
+        return store::open_sqlite_system_store(path.string());
+    }
     std::filesystem::create_directories(config.server.data_dir, error);
     return store::open_sqlite_system_store(
         (std::filesystem::path(config.server.data_dir) / "system.db").string());

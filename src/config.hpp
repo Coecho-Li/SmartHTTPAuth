@@ -125,6 +125,17 @@ struct ServerSettings {
     LogFormat log_format = LogFormat::Text;
 };
 
+// Where sessions, audit rows and database rate-limit counters live. The
+// default keeps everything next to data_dir; a shared MySQL/PostgreSQL makes
+// several instances agree on login state.
+enum class SystemStoreDriver { Sqlite, Mysql, Postgres };
+
+struct SystemSettings {
+    SystemStoreDriver driver = SystemStoreDriver::Sqlite;
+    // sqlite path or mysql/postgres DSN. Empty means data_dir/system.db.
+    std::optional<std::string> dsn;
+};
+
 struct SessionSettings {
     SessionBackend backend = SessionBackend::Server;
     std::chrono::seconds idle{std::chrono::hours(12)};
@@ -162,6 +173,7 @@ struct Config {
     std::string main_path;
     std::string sites_dir;  // resolved directory the site files came from
     ServerSettings server;
+    SystemSettings system;
     SessionSettings session;
     SecuritySettings security;
     AuditSettings audit;

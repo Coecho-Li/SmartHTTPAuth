@@ -57,3 +57,12 @@ instance the same `data_dir/ticket.key`, `webauthn.key` and `oauth.key`. SQLite 
 in-memory rate limiting are single-instance only. `GET /auth/health` works as a
 readiness probe, and `GET /metrics` on the admin console exposes Prometheus
 metrics.
+
+```toml
+[system]
+driver = "postgres"
+dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
+```
+
+Without `[system]` the service uses `data_dir/system.db`; `mysql` and `postgres`
+require an explicit `dsn`.

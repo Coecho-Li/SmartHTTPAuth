@@ -273,6 +273,75 @@ default = 0
     check(api->enforcement == sha::config::Enforcement::AuthRequest, "api enforcement default");
 }
 
+void test_system_store_settings() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[system]
+driver = "postgres"
+dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "basic"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("api", R"toml(
+mode = "basic"
+namespace = "corp"
+[policy]
+default = 0
+)toml");
+    const auto config = fixture.load();
+    check(config.system.driver == sha::config::SystemStoreDriver::Postgres,
+          "system driver is parsed");
+    check(config.system.dsn ==
+              "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth",
+          "system dsn is kept verbatim");
+}
+
+void test_system_store_needs_dsn() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[system]
+driver = "mysql"
+
+[namespaces.corp]
+type = "basic"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("api", R"toml(
+mode = "basic"
+namespace = "corp"
+[policy]
+default = 0
+)toml");
+    expect_error(fixture, "system.dsn is required", "network system store needs a dsn");
+}
+
+void test_bad_system_driver() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[system]
+driver = "memory"
+
+[namespaces.corp]
+type = "basic"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("api", R"toml(
+mode = "basic"
+namespace = "corp"
+[policy]
+default = 0
+)toml");
+    expect_error(fixture, "system.driver must be one of", "unknown system driver rejected");
+}
+
 void test_id_defaults_to_file_name() {
     Fixture fixture;
     fixture.write_main(kBaseMain);
@@ -876,6 +945,9 @@ default = 10
 
 int main() {
     test_valid_config();
+    test_system_store_settings();
+    test_system_store_needs_dsn();
+    test_bad_system_driver();
     test_id_defaults_to_file_name();
     test_mode_namespace_mismatch();
     test_missing_points();

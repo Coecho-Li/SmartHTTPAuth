@@ -25,6 +25,16 @@ log_format = "text"       # text | json
 # 用户访问本服务的绝对基地址；external_oauth 必需（provider 逐字节比对 redirect_uri）。
 # public_url = "https://auth.example.com"
 
+# Sessions, audit rows and database rate-limit counters. The default SQLite
+# file lives in data_dir. Point every instance at the same MySQL/PostgreSQL
+# for shared login state; give them identical ticket/webauthn/oauth keys.
+# 会话、审计与数据库限速计数所在的系统库。默认是 data_dir 下的 SQLite 文件；
+# 多实例共享登录状态时指向同一个 MySQL/PostgreSQL，并让密钥保持一致。
+[system]
+driver = "sqlite"         # sqlite | mysql | postgres
+# dsn = "/var/lib/smart-http-auth/system.db"   # sqlite path or network DSN
+# dsn = "postgres://sha:secret@srv-d4-sql:5432/sha?schema=auth"
+
 [session]
 backend = "server"        # 目前仅 server；stateless/hybrid 未实现
 idle = "12h"              # sliding idle timeout / 滑动空闲超时

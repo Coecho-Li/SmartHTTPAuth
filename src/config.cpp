@@ -311,6 +311,31 @@ void parse_server(const toml::table& root, Config& config, Errors& errors) {
     }
 }
 
+void parse_system(const toml::table& root, Config& config, Errors& errors) {
+    const toml::table* system = get_table(root, "system", "system", errors);
+    if (system == nullptr) {
+        return;
+    }
+    if (auto driver = get_string(*system, "driver", "system", errors)) {
+        if (*driver == "sqlite") {
+            config.system.driver = SystemStoreDriver::Sqlite;
+        } else if (*driver == "mysql") {
+            config.system.driver = SystemStoreDriver::Mysql;
+        } else if (*driver == "postgres") {
+            config.system.driver = SystemStoreDriver::Postgres;
+        } else {
+            add(errors, "system.driver must be one of: sqlite, mysql, postgres");
+        }
+    }
+    if (auto dsn = get_string(*system, "dsn", "system", errors)) {
+        if (dsn->empty()) {
+            add(errors, "system.dsn must not be empty");
+        } else {
+            config.system.dsn = *dsn;
+        }
+    }
+}
+
 void parse_session(const toml::table& root, Config& config, Errors& errors) {
     const toml::table* session = get_table(root, "session", "session", errors);
     if (session == nullptr) {
@@ -920,6 +945,11 @@ bool is_http_url(std::string_view url) {
 }
 
 void validate(Config& config, Errors& errors) {
+    if (config.system.driver != SystemStoreDriver::Sqlite &&
+        !config.system.dsn.has_value()) {
+        add(errors, "system.dsn is required for the chosen system store driver");
+    }
+
     std::set<std::string> site_ids;
     std::set<std::string> hosts;
     std::set<std::string> sockets;
@@ -1179,6 +1209,7 @@ Config load_config(const std::string& main_path, const std::string& sites_dir_ov
     }
 
     parse_server(root, config, errors);
+    parse_system(root, config, errors);
     parse_session(root, config, errors);
     parse_ticket(root, config, errors);
     parse_security(root, config, errors);
