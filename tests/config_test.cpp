@@ -626,7 +626,7 @@ methods = ["password"]
 default = 10
 
 [identity_headers]
-"X-User" = "a\u0001b"
+"X-User" = "a\tb"
 )toml");
         expect_error(fixture, "must not contain control characters", "control in header value");
     }
