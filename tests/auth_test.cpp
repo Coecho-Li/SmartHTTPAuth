@@ -770,6 +770,57 @@ void test_audit_file() {
           "the audit line records the site", line);
 }
 
+void test_txt_source_reloads_without_restart() {
+    Fixture fixture;
+    const fs::path file = fixture.root / "legacy.txt";
+    const std::string alice_hash = sha::crypto::hash_password("alice-secret");
+    const std::string bob_hash = sha::crypto::hash_password("bob-secret");
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "alice:" << alice_hash << "\n";
+    }
+    const auto stamp = fs::last_write_time(file);
+
+    sha::config::Config config;
+    config.server.data_dir = fixture.root.string();
+    config.points = {{"password", 1}};
+
+    sha::config::Namespace ns;
+    ns.name = "legacy";
+    ns.type = sha::config::NamespaceType::Basic;
+    ns.store = sha::config::Store::Txt;
+    ns.path = file.string();
+    config.namespaces.emplace("legacy", ns);
+
+    sha::config::Site site;
+    site.id = "legacy";
+    site.hosts = {"legacy.example"};
+    site.mode = sha::config::SiteMode::Basic;
+    site.ns = "legacy";
+    site.policy = sha::policy::build(0, {});
+    config.sites.push_back(site);
+
+    sha::auth::Service service(config, fixture.system);
+    const auto ctx = context("10.0.0.8");
+    const std::int64_t now = 1'700'000'000'000;
+    check(service.login_password(site, "alice", "alice-secret", ctx, now).status ==
+              sha::auth::LoginStatus::Ok,
+          "txt user logs in");
+    check(service.login_password(site, "bob", "bob-secret", ctx, now).status ==
+              sha::auth::LoginStatus::InvalidCredentials,
+          "bob is unknown before the edit");
+
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "alice:" << alice_hash << "\n" << "bob:" << bob_hash << "\n";
+    }
+    // Same mtime, different size: the service must still notice the edit.
+    fs::last_write_time(file, stamp);
+    check(service.login_password(site, "bob", "bob-secret", ctx, now).status ==
+              sha::auth::LoginStatus::Ok,
+          "txt edit with the same mtime reloads by size");
+}
+
 int main() {
     test_login_and_authorize();
     test_bad_credentials_and_disabled();
@@ -785,6 +836,7 @@ int main() {
     test_password_reset();
     test_password_change_and_unbind();
     test_legacy_hash_rehashed_on_login();
+    test_txt_source_reloads_without_restart();
     test_audit_file();
 
     if (failures != 0) {

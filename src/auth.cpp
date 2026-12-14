@@ -247,6 +247,10 @@ users::UserSource& Service::source_for(std::string_view ns) {
     if (it == sources_.end()) {
         throw std::runtime_error("namespace " + std::string(ns) + " has no user source");
     }
+    // SQL sources are live; file-backed CSV/TXT sources pick up external edits
+    // here instead of requiring a service reload. The default implementation is
+    // a no-op, and a failed reload keeps the previous data in place.
+    it->second->reload_if_changed();
     return *it->second;
 }
 

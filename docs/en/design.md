@@ -340,7 +340,7 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
 - CSV column names are mappable; `groups` is separated by semicolons.
 - TXT uses htpasswd style: `username:hash[:group1,group2]`.
 - Single-user mode is `basic` only, with credentials written in the configuration.
-- SQL namespaces support hot reloading of user data; CSV/TXT reload by mtime.
+- SQL namespaces support hot reloading of user data; CSV/TXT reload on mtime plus file size, so edits within the same timestamp tick are not missed.
 - MySQL DSN: `mysql://user:password@host:3306/database`.
 - PostgreSQL DSN: `postgres://user:password@host:5432/database?schema=auth&sslmode=require`.
   `schema` is first validated against `[A-Za-z_][A-Za-z0-9_]{0,62}` and then quoted, and is used as the connection's `search_path`;

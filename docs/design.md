@@ -337,7 +337,7 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
 - CSV 列名可映射；`groups` 用分号分隔。
 - TXT 采用 htpasswd 风格：`username:hash[:group1,group2]`。
 - 单用户模式仅 `basic`，凭据写在配置里。
-- SQL 命名空间支持热加载用户数据；CSV/TXT 按 mtime 重载。
+- SQL 命名空间支持热加载用户数据；CSV/TXT 按 mtime + 文件大小重载，避免同一秒内的编辑被时间戳精度漏掉。
 - MySQL DSN：`mysql://user:password@host:3306/database`。
 - PostgreSQL DSN：`postgres://user:password@host:5432/database?schema=auth&sslmode=require`。
   `schema` 会先按 `[A-Za-z_][A-Za-z0-9_]{0,62}` 校验再引用，作为连接的 `search_path`；
