@@ -1,0 +1,23 @@
+Source: smart-http-auth
+Section: net
+Priority: optional
+Maintainer: Jianyin Li <lixiaotumail@163.com>
+Build-Depends: debhelper-compat (= 13), cmake, g++,
+ libargon2-dev, libboost-dev, libcrypt-dev, libmariadb-dev, libpq-dev,
+ libsqlite3-dev, libssl-dev, libtomlplusplus-dev, dpkg-dev, file, xz-utils
+Standards-Version: 4.6.2
+Homepage: https://github.com/Jianyin-Li/SmartHTTPAuth
+Rules-Requires-Root: no
+
+Package: smart-http-auth
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser
+Recommends: nginx
+Description: forward-auth sidecar for nginx auth_request and Traefik ForwardAuth
+ SmartHTTPAuth is a long-running authentication sidecar. It handles login,
+ step-up, logout and self-service pages, and answers auth subrequests for
+ nginx auth_request or Traefik ForwardAuth. It supports basic, mixed
+ (password plus MFA) and external OAuth sites, path-based thresholds,
+ TOTP/WebAuthn/email MFA, cookie-group SSO, and a zero-subrequest ticket
+ mode for nginx njs. It never proxies business traffic and does not
+ terminate TLS.

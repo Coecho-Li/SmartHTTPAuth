@@ -24,9 +24,16 @@ sees business traffic.
 
 Pick one:
 
-1. Download the `smart-http-auth-debian-trixie` GitHub Actions artifact;
-2. Use the image from `deploy/docker/`;
-3. Build from source:
+1. Install the `.deb` from a GitHub release (amd64/arm64, Debian trixie):
+   `sudo apt install ./smart-http-auth_<version>_<arch>.deb`. The package ships
+   the hardened systemd unit and example configuration under
+   `/usr/share/smart-http-auth/examples`; the service is not enabled
+   automatically. Prepare the configuration first (see
+   `debian/README.Debian` or below), then
+   `systemctl enable --now smart-http-auth`;
+2. Download the `smart-http-auth-debian-trixie` GitHub Actions artifact;
+3. Use the image from `deploy/docker/`;
+4. Build from source:
 
 ```sh
 sudo apt-get update

@@ -74,6 +74,16 @@ Download artifacts:
 gh run download <run-id> -n smart-http-auth-debian-trixie
 ```
 
+## Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds
+`.deb`, source and raw binaries for amd64 and arm64 in `debian:trixie`,
+assembles the repo-import tarball plus `sha256sums.txt`, and publishes them
+as a GitHub release. `scripts/make-release.sh` and `scripts/make-repo-tar.sh`
+can also be run by hand inside a trixie container. The Debian version in
+`debian/changelog` must match `project(... VERSION ...)` in `CMakeLists.txt`;
+the release script refuses to build otherwise.
+
 ## Testing
 
 Tests run in a 1 CPU / 512 MB `debian:trixie` container that must not be

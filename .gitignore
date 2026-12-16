@@ -2,6 +2,8 @@
 build/
 out/
 _build/
+obj-*/
+dist/
 cmake-build-*/
 [Dd]ebug/
 [Rr]elease/
@@ -113,6 +115,13 @@ xcuserdata/
 Thumbs.db
 desktop.ini
 .directory
+
+# ---- Debian packaging ----
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/smart-http-auth/
+debian/*.substvars
 
 # ---- Misc ----
 .cache/

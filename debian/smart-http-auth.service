@@ -1,0 +1,45 @@
+[Unit]
+Description=SmartHTTPAuth forward-auth sidecar
+Documentation=https://github.com/Jianyin-Li/SmartHTTPAuth
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smart-http-auth
+Group=smart-http-auth
+ExecStart=/usr/bin/smart-http-auth run --config /etc/smart-http-auth/config.toml
+Restart=on-failure
+RestartSec=2s
+
+# The authentication socket lives in /run; the service user owns it.
+RuntimeDirectory=smart-http-auth
+RuntimeDirectoryMode=0750
+StateDirectory=smart-http-auth
+StateDirectoryMode=0750
+
+# Secrets such as SMTP or OAuth client secrets are read from the environment.
+EnvironmentFile=-/etc/smart-http-auth/secrets.env
+
+# nginx workers need access to the Unix socket. Uncomment and adjust when the
+# socket is shared through a group instead of a chmod on the socket itself.
+#SupplementaryGroups=www-data
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/smart-http-auth /run/smart-http-auth
+
+[Install]
+WantedBy=multi-user.target

@@ -20,11 +20,16 @@ SmartHTTPAuth 是反向代理旁边的 forward-auth 服务：它只处理 `/_aut
 
 ## 2. 获取二进制
 
-三种方式任选其一：
+四种方式任选其一：
 
-1. 从 GitHub Actions 下载 `smart-http-auth-debian-trixie` artifact；
-2. 使用 `deploy/docker/` 中的镜像；
-3. 从源码构建：
+1. 从 GitHub Release 安装 `.deb`（amd64/arm64，Debian trixie）：
+   `sudo apt install ./smart-http-auth_<版本>_<架构>.deb`。包内自带加固过的
+   systemd unit 与 `/usr/share/smart-http-auth/examples` 示例配置；服务不会
+   自动启用，先按 `debian/README.Debian` 或下文准备好配置再
+   `systemctl enable --now smart-http-auth`；
+2. 从 GitHub Actions 下载 `smart-http-auth-debian-trixie` artifact；
+3. 使用 `deploy/docker/` 中的镜像；
+4. 从源码构建：
 
 ```sh
 sudo apt-get update

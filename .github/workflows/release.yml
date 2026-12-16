@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "debian/**"
+      - "scripts/**"
+      - ".github/workflows/release.yml"
+      - "CMakeLists.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build each architecture on its native runner instead of emulating
+          # arm64 with QEMU, which dominated the wall clock.
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: release-ccache-${{ matrix.arch }}-${{ hashFiles('src/**', 'tests/**', 'CMakeLists.txt', 'debian/**') }}
+          restore-keys: |
+            release-ccache-${{ matrix.arch }}-
+
+      - name: Build, test and package in debian:trixie
+        run: |
+          mkdir -p "${{ runner.temp }}/ccache"
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -v "${{ runner.temp }}/ccache:/ccache" \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e CCACHE_DIR=/ccache \
+            debian:trixie bash -c '
+              set -e
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential cmake \
+                libargon2-dev libboost-dev libcrypt-dev libmariadb-dev libpq-dev \
+                libsqlite3-dev libssl-dev libtomlplusplus-dev \
+                dpkg-dev debhelper fakeroot file xz-utils ccache
+              # ccache masquerade mode: debhelper calls plain gcc/g++ from PATH.
+              mkdir -p /tmp/ccache-bin
+              for tool in gcc g++ cc c++; do
+                ln -sf /usr/bin/ccache "/tmp/ccache-bin/$tool"
+              done
+              export PATH="/tmp/ccache-bin:$PATH"
+              ccache --show-stats || true
+              if [ "${{ matrix.arch }}" = "amd64" ]; then
+                bash scripts/make-release.sh --source dist
+              else
+                bash scripts/make-release.sh dist
+              fi
+              find . -maxdepth 1 -name "obj-*" -type d \
+                -exec ctest --test-dir {} --output-on-failure \;
+              ccache --show-stats || true
+            '
+
+      - name: Fix workspace ownership
+        run: sudo chown -R "$(id -u):$(id -g)" . || true
+
+      - name: Upload ${{ matrix.arch }} artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    name: Assemble release files
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all architecture artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: incoming
+          merge-multiple: true
+
+      - name: Make the repo-import tar and checksums
+        run: bash scripts/make-repo-tar.sh incoming dist
+
+      - name: Show artifacts
+        run: ls -lh dist
+
+      - name: Upload combined artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download combined artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist
+
+      - name: Verify checksums
+        run: cd dist && sha256sum -c sha256sums.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SmartHTTPAuth ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.deb
+            dist/*.tar
+            dist/*all.tar.gz
+            dist/smart-http-auth-*-linux-*
+            dist/sha256sums.txt

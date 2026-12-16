@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "purge" ]; then
+    if getent passwd smart-http-auth >/dev/null; then
+        deluser --system smart-http-auth >/dev/null 2>&1 || true
+    fi
+    if getent group smart-http-auth >/dev/null; then
+        delgroup --system smart-http-auth >/dev/null 2>&1 || true
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0
