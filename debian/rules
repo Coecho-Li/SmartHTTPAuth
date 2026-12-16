@@ -6,10 +6,11 @@
 override_dh_auto_configure:
 	dh_auto_configure -- -DCMAKE_BUILD_TYPE=Release -DSHA_BUILD_TESTS=ON
 
-# The daemon needs a site configuration before it can start, so ship the unit
-# without enabling it; README.Debian walks the admin through setup.
+# Ship the unit without enabling it; README.Debian walks the admin through
+# setup. Upgrades still restart a service that was running (the unit skips the
+# start while no configuration exists).
 override_dh_installsystemd:
-	dh_installsystemd --no-enable --no-start
+	dh_installsystemd --no-enable
 
 # Keep the release set small: the main package is enough.
 override_dh_strip:

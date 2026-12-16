@@ -1,6 +1,8 @@
 [Unit]
 Description=SmartHTTPAuth forward-auth sidecar
 Documentation=https://github.com/Jianyin-Li/SmartHTTPAuth
+# Skip start attempts until the site configuration exists.
+ConditionPathExists=/etc/smart-http-auth/config.toml
 After=network-online.target
 Wants=network-online.target
 

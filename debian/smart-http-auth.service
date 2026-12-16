@@ -1,6 +1,9 @@
 [Unit]
 Description=SmartHTTPAuth forward-auth sidecar
 Documentation=https://github.com/Jianyin-Li/SmartHTTPAuth
+# A fresh install has no site configuration yet; starting then is a no-op
+# instead of a failed unit. systemd still enables the unit only when asked.
+ConditionPathExists=/etc/smart-http-auth/config.toml
 After=network-online.target
 Wants=network-online.target
 
