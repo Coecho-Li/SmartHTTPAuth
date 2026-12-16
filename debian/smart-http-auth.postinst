@@ -7,7 +7,7 @@ fi
 if ! getent passwd smart-http-auth >/dev/null; then
     adduser --system --ingroup smart-http-auth \
         --home /var/lib/smart-http-auth --no-create-home \
-        --disabled-login --gecos "SmartHTTPAuth" smart-http-auth
+        --gecos "SmartHTTPAuth" smart-http-auth
 fi
 
 #DEBHELPER#
