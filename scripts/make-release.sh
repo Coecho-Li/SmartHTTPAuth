@@ -9,7 +9,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-VERSION=$(sed -n 's/^project(SmartHTTPAuth VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+VERSION=$(sed -n 's/^[[:space:]]*VERSION[[:space:]]\{1,\}\([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)
 [ -n "$VERSION" ] || { echo "cannot parse project version from CMakeLists.txt" >&2; exit 1; }
 CHANGELOG_VERSION=$(sed -n '1s/.*(\([^)]*\)).*/\1/p' debian/changelog)
 [ "$VERSION" = "$CHANGELOG_VERSION" ] || {
