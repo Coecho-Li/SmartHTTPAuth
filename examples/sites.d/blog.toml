@@ -1,0 +1,45 @@
+# Site: blog.example.com — form login with MFA.
+# 站点：表单登录 + MFA。
+mode = "mixed"
+namespace = "corp"
+methods = ["password", "totp", "webauthn", "recovery"]
+sso_group = "corp"
+enforcement = "auth_request"   # auth_request | ticket
+manage_path = "/_manage"
+
+# Shared socket is fine; set listen = "unix:/run/smart-http-auth/blog.sock"
+# to give the site its own socket.
+# 共用 socket 时由 X-Auth-Site / Host 识别站点；也可指定独立 socket。
+hosts = ["blog.example.com"]
+
+[policy]
+default = 10                   # required / 必填
+
+[[policy.paths]]
+path = "/admin"
+threshold = 15
+allow_groups = ["admins"]
+
+[[policy.paths]]
+path = "/admin/audit"
+threshold = 20
+
+# A rule below its parent threshold must use the attribute form.
+# 低于父级阈值的规则必须使用属性形式。
+[["policy.paths::allow_relax"]]
+path = "/public"
+threshold = 0
+
+# Optional: override the global [session] lifetimes for sessions created here.
+# 可选：覆盖全局 [session] 时长，仅影响在本站创建的会话。
+# [session]
+# idle = "5m"
+# absolute = "1d"
+# remember = "7d"
+# slide_interval = "30s"
+
+# Identity headers are opt-in and empty by default.
+# 身份头默认不发送。
+# [identity_headers]
+# X-Auth-User = "{user}"
+# X-Auth-Groups = "{groups}"

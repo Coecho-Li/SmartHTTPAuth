@@ -1,0 +1,22 @@
+smart-http-auth for Debian
+==========================
+
+The package installs the sidecar binary, a hardened systemd unit and the
+example configuration under /usr/share/smart-http-auth/examples. The service
+is not enabled automatically because it does not work without a site
+configuration; set it up first:
+
+  install -d -o smart-http-auth -g smart-http-auth /etc/smart-http-auth/sites.d
+  cp /usr/share/smart-http-auth/examples/config.toml /etc/smart-http-auth/
+  cp /usr/share/smart-http-auth/examples/sites.d/*.toml /etc/smart-http-auth/sites.d/
+  editor /etc/smart-http-auth/config.toml
+  smart-http-auth check-config --config /etc/smart-http-auth/config.toml
+  systemctl enable --now smart-http-auth
+
+Optional secrets (SMTP password, OAuth client secrets) belong in
+/etc/smart-http-auth/secrets.env with mode 0600. Runtime data such as the
+SQLite database and ticket keys lives in /var/lib/smart-http-auth, created by
+the unit through StateDirectory=.
+
+The packaged unit runs the binary from /usr/bin. The copy in the source tree
+under deploy/systemd/ targets /usr/local/bin for manual installs.

@@ -1,0 +1,15 @@
+# Site: api.example.com — HTTP Basic only.
+# 站点：仅 HTTP Basic。No MFA, no scores, no login pages.
+mode = "basic"
+namespace = "legacy"
+listen = "unix:/run/smart-http-auth/api.sock"
+hosts = ["api.example.com"]
+
+[policy]
+default = 0
+
+# Path ACLs still apply in basic mode.
+# basic 模式下路径 ACL 依然生效。
+[[policy.paths]]
+path = "/v1/admin"
+allow_groups = ["admins"]

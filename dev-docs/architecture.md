@@ -4,6 +4,7 @@
 - 日期：2026-12-13
 - 对应设计：`docs/design.md`
 - 许可证：GPL-3.0-or-later
+- 英文版：[docs/en/architecture.md](../docs/en/architecture.md)
 
 ---
 
@@ -286,12 +287,16 @@ rate_limits(
 ```
 input: X-Original-URI 或 request target
 1. 截断 '?' 与 '#'
-2. 百分号解码（UTF-8）
-3. 合并 '//'
-4. 解析 '.' 与 '..'
-5. 保证以 '/' 开头
-6. 拒绝 NUL、非法 UTF-8、越界
+2. 百分号解码
+3. 校验 UTF-8（拒绝过长编码、代理对、越界码点）
+4. 合并 '//'
+5. 解析 '.' 与 '..'
+6. 保证以 '/' 开头
+7. 保留有意义结尾 '/'（根统一为 '/'）
+8. 拒绝 NUL、越界
 ```
+
+实现：`src/policy.cpp`，规则路径与请求路径共用同一函数；因此 `/admin` 与 `//admin` 在启动时判定为重复。
 
 ### 7.2 匹配
 
@@ -304,6 +309,7 @@ input: X-Original-URI 或 request target
 
 - `allow_groups` 与 `allow_users` 都为可选；空列表表示显式不限制。
 - 组来源：`basic`/`mixed` 取用户组；`external` 取 claims 中的组。
+- 组名比较区分大小写；用户名比较不区分大小写（与账号规则一致）。
 - 不通过 → 403。
 
 ### 7.4 积分

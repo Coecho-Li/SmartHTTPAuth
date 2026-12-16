@@ -1,0 +1,16 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DCMAKE_BUILD_TYPE=Release -DSHA_BUILD_TESTS=ON
+
+# The daemon needs a site configuration before it can start, so ship the unit
+# without enabling it; README.Debian walks the admin through setup.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
+# Keep the release set small: the main package is enough.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

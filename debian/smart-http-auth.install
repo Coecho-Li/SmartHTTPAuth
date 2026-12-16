@@ -1,0 +1,11 @@
+examples/config.toml usr/share/smart-http-auth/examples
+examples/README.md usr/share/smart-http-auth/examples
+examples/nginx/* usr/share/smart-http-auth/examples/nginx
+examples/sites.d/* usr/share/smart-http-auth/examples/sites.d
+contrib/njs/* usr/share/smart-http-auth/njs
+docs/*.md usr/share/doc/smart-http-auth/docs
+docs/en/*.md usr/share/doc/smart-http-auth/docs/en
+deploy/README.md usr/share/doc/smart-http-auth
+deploy/README.en.md usr/share/doc/smart-http-auth
+README.md usr/share/doc/smart-http-auth
+LICENSE usr/share/doc/smart-http-auth
