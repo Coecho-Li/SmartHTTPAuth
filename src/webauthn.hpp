@@ -31,6 +31,9 @@ struct RegistrationOptions {
     std::string username;
     std::string display_name;
     std::vector<CredentialDescriptor> exclude;
+    // "required" when the deployment wants the authenticator to verify the
+    // user (PIN/biometric) rather than merely confirm presence.
+    bool require_user_verification = false;
 };
 
 // PublicKeyCredentialCreationOptions JSON, ready for navigator.credentials.create().
@@ -40,6 +43,7 @@ struct AssertionOptions {
     std::string challenge;  // base64url
     std::string rp_id;
     std::vector<CredentialDescriptor> allow;
+    bool require_user_verification = false;
 };
 
 // PublicKeyCredentialRequestOptions JSON, ready for navigator.credentials.get().
@@ -68,7 +72,8 @@ struct Registration {
 Registration verify_registration(std::string_view response_json,
                                  std::string_view challenge_b64,
                                  const std::vector<std::string>& origins,
-                                 std::string_view rp_id);
+                                 std::string_view rp_id,
+                                 bool require_user_verification = false);
 
 struct Assertion {
     std::string credential_id;  // base64url
@@ -83,6 +88,7 @@ Assertion verify_assertion(std::string_view response_json,
                            std::string_view rp_id,
                            std::string_view public_key_b64,
                            std::int64_t stored_sign_count,
-                           std::string_view user_handle_b64);
+                           std::string_view user_handle_b64,
+                           bool require_user_verification = false);
 
 }  // namespace sha::webauthn

@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -71,7 +76,15 @@ struct StepUpResult {
 
 // Enrollment results. The secret/codes are shown to the user exactly once.
 struct EnrollResult {
-    enum class Status { Ok, NoSession, NotConfigured, InvalidPassword, RateLimited, Internal };
+    enum class Status {
+        Ok,
+        NoSession,
+        NotConfigured,
+        InvalidPassword,
+        StepUpRequired,  // replacing an enrolled factor needs a fresh step-up
+        RateLimited,
+        Internal,
+    };
     Status status = Status::Internal;
     mfa::Enrollment enrollment;
     std::string detail;
@@ -109,6 +122,7 @@ struct WebAuthnOptionsResult {
         NoSession,
         NotConfigured,
         InvalidPassword,
+        StepUpRequired,  // adding a factor needs a step-up with an existing one
         RateLimited,
         NoCredentials,
         Internal,
@@ -202,6 +216,7 @@ class Service {
     // Throws std::runtime_error when a namespace cannot be opened; the caller
     // reports the error and exits.
     Service(config::Config config, std::shared_ptr<store::SystemStore> system);
+    ~Service();
 
     const config::Config& config() const { return config_; }
     const config::Site* site_for_host(std::string_view host) const;
@@ -444,9 +459,20 @@ class Service {
     store::SystemStore& system() { return *system_; }
     RateLimiter& login_limiter() { return *limiter_; }
 
+    // Seconds until the login limiter for this address/site expires. Used for
+    // the Retry-After header so a throttled client backs off instead of
+    // hammering the endpoint.
+    std::int64_t login_retry_after(const config::Site& site, std::string_view ip,
+                                   std::string_view username, std::int64_t now);
+
     users::UserSource& source_for(std::string_view ns);
 
+    // Blocks until queued background work (password-reset mail) has finished.
+    // Tests use it to observe delivery; the HTTP server never needs to.
+    void drain_background();
+
    private:
+    void enqueue_background(std::function<void()> task);
     void audit(const config::Site& site,
                const users::User* user,
                std::string_view username,
@@ -516,6 +542,9 @@ class Service {
     std::unique_ptr<session::Manager> sessions_;
     std::map<std::string, std::unique_ptr<users::UserSource>> sources_;
     std::unique_ptr<RateLimiter> limiter_;
+    // Serializes score/factor rewrites so concurrent step-ups merge instead of
+    // overwriting each other.
+    std::mutex factor_mutex_;
     std::mutex mfa_mutex_;
     std::map<std::string, std::unique_ptr<mfa::Manager>> mfa_;
     std::mutex webauthn_mutex_;
@@ -541,6 +570,16 @@ class Service {
 
     // Provider by configuration name, used by mixed-site OAuth factors.
     const config::Provider& provider_by_name(std::string_view name) const;
+
+    // Single worker for mail delivery, so a slow SMTP server neither stalls
+    // the auth listener nor makes a password-reset request measurably faster
+    // for unknown accounts than for real ones.
+    std::mutex background_mutex_;
+    std::condition_variable background_cv_;
+    std::deque<std::function<void()>> background_;
+    std::size_t background_pending_ = 0;  // queued or running
+    std::thread background_worker_;
+    bool background_stop_ = false;
 };
 
 // Lowercases a Host header and strips the port.

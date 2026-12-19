@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SmartHTTPAuth
-    VERSION 0.1.1
+    VERSION 0.1.2
     DESCRIPTION "Forward-auth sidecar for nginx/Traefik"
     HOMEPAGE_URL "https://github.com/Jianyin-Li/SmartHTTPAuth"
     LANGUAGES CXX

@@ -6,6 +6,8 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/version.hpp>
 
+#include <toml++/toml.hpp>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -462,6 +464,170 @@ std::string read_file(const fs::path& path) {
     return buffer.str();
 }
 
+// Stable textual form of a TOML node, independent of how it was spelled in the
+// file (quoted vs. bare keys, whitespace, inline comments). Table iteration is
+// insertion-ordered by source, so values are compared structurally.
+std::string node_text(const toml::node& node);
+
+std::string date_text(const toml::date& value) {
+    return std::to_string(value.year) + "-" + std::to_string(value.month) + "-" +
+           std::to_string(value.day);
+}
+
+std::string time_text(const toml::time& value) {
+    return std::to_string(value.hour) + ":" + std::to_string(value.minute) + ":" +
+           std::to_string(value.second) + "." + std::to_string(value.nanosecond);
+}
+
+std::string node_text(const toml::node& node) {
+    switch (node.type()) {
+        case toml::node_type::none:
+            return {};
+        case toml::node_type::table: {
+            std::string out = "{";
+            for (auto&& [key, value] : *node.as_table()) {
+                out += std::string(key.str());
+                out += '=';
+                out += node_text(value);
+                out += ';';
+            }
+            out += '}';
+            return out;
+        }
+        case toml::node_type::array: {
+            std::string out = "[";
+            for (const toml::node& value : *node.as_array()) {
+                out += node_text(value);
+                out += ',';
+            }
+            out += ']';
+            return out;
+        }
+        case toml::node_type::string:
+            return "s:" + node.as_string()->get();
+        case toml::node_type::integer:
+            return "i:" + std::to_string(node.as_integer()->get());
+        case toml::node_type::floating_point: {
+            std::ostringstream stream;
+            stream << node.as_floating_point()->get();
+            return "f:" + stream.str();
+        }
+        case toml::node_type::boolean:
+            return node.as_boolean()->get() ? "b:1" : "b:0";
+        case toml::node_type::date:
+            return "d:" + date_text(node.as_date()->get());
+        case toml::node_type::time:
+            return "t:" + time_text(node.as_time()->get());
+        case toml::node_type::date_time: {
+            const toml::date_time& value = node.as_date_time()->get();
+            return "dt:" + date_text(value.date) + "T" + time_text(value.time);
+        }
+    }
+    return {};
+}
+
+// Keys that change where the service writes files, which addresses it binds,
+// or which credential it accepts. Letting the console edit them turns a
+// loopback form into "write/execute as the service user" (for example
+// `[audit] file` or `[server] data_dir`).
+void collect_sensitive(const toml::table& root, std::map<std::string, std::string>* out) {
+    const auto record = [&](std::string path, const toml::node* node) {
+        if (node == nullptr) {
+            return;
+        }
+        (*out)[std::move(path)] = node_text(*node);
+    };
+    const auto section = [&](std::string_view name) -> const toml::table* {
+        const toml::node* node = root.get(name);
+        return node == nullptr ? nullptr : node->as_table();
+    };
+    if (const toml::table* server = section("server")) {
+        for (const char* key : {"listen", "admin_listen", "admin_token", "admin_allow_remote",
+                                "admin_allow_sensitive_changes", "data_dir", "sites_dir"}) {
+            record(std::string("server.") + key, server->get(key));
+        }
+    }
+    if (const toml::table* system = section("system")) {
+        record("system.dsn", system->get("dsn"));
+        record("system.driver", system->get("driver"));
+    }
+    if (const toml::table* ticket = section("ticket")) {
+        record("ticket.key", ticket->get("key"));
+    }
+    if (const toml::table* audit = section("audit")) {
+        record("audit.file", audit->get("file"));
+    }
+    if (const toml::table* namespaces = section("namespaces")) {
+        for (auto&& [name, node] : *namespaces) {
+            const toml::table* ns = node.as_table();
+            if (ns == nullptr) {
+                continue;
+            }
+            const std::string prefix = "namespaces." + std::string(name.str()) + ".";
+            for (const char* key : {"dsn", "path", "driver", "type"}) {
+                record(prefix + key, ns->get(key));
+            }
+        }
+    }
+}
+
+// Returns the first sensitive key whose value is added, removed or changed.
+// Parsed with the same TOML library as the config loader, so quoted/dotted
+// keys and inline comments cannot hide a sensitive edit.
+std::optional<std::string> sensitive_change(std::string_view before,
+                                            std::string_view after) {
+    std::map<std::string, std::string> new_values;
+    try {
+        const toml::table parsed = toml::parse(after);
+        collect_sensitive(parsed, &new_values);
+    } catch (const std::exception&) {
+        // The content is not valid TOML; validation reports that separately.
+        return std::nullopt;
+    }
+    std::map<std::string, std::string> old_values;
+    try {
+        const toml::table parsed = toml::parse(before);
+        collect_sensitive(parsed, &old_values);
+    } catch (const std::exception&) {
+        // No readable current file: treat every sensitive key as new.
+    }
+    for (const auto& [key, value] : new_values) {
+        const auto it = old_values.find(key);
+        if (it == old_values.end() || it->second != value) {
+            return key;
+        }
+    }
+    for (const auto& [key, value] : old_values) {
+        (void)value;
+        if (new_values.find(key) == new_values.end()) {
+            return key;
+        }
+    }
+    return std::nullopt;
+}
+
+http::response<http::string_body> redirect_with_message(std::string path, std::string_view notice,
+                                                        std::string_view error, unsigned version) {
+    std::string location = std::move(path);
+    char separator = location.find('?') == std::string::npos ? '?' : '&';
+    if (!notice.empty()) {
+        location += separator;
+        location += "notice=" + url_encode(notice);
+        separator = '&';
+    }
+    if (!error.empty()) {
+        location += separator;
+        location += "error=" + url_encode(error);
+    }
+    http::response<http::string_body> response{http::status::see_other, version};
+    response.set(http::field::location, location);
+    response.set(http::field::server, "smart-http-auth-admin");
+    response.set(http::field::cache_control, "no-store");
+    response.body() = "redirecting";
+    response.prepare_payload();
+    return response;
+}
+
 }  // namespace
 
 bool is_loopback_listen(std::string_view listen) {
@@ -475,8 +641,12 @@ bool is_loopback_listen(std::string_view listen) {
 
 class Server::Impl {
    public:
-    Impl(runtime::Manager& manager, std::string listen)
-        : manager_(manager), listen_(std::move(listen)) {
+    Impl(runtime::Manager& manager, std::string listen, std::string token,
+         bool allow_sensitive_changes)
+        : manager_(manager),
+          listen_(std::move(listen)),
+          token_(std::move(token)),
+          allow_sensitive_changes_(allow_sensitive_changes) {
         std::string host;
         unsigned short port = 0;
         if (!parse_listen(listen_, &host, &port)) {
@@ -491,11 +661,14 @@ class Server::Impl {
         const tcp::endpoint local = acceptor_->local_endpoint();
         bound_ = "tcp:" + local.address().to_string() + ":" + std::to_string(local.port());
 
+        // The config layer refuses this combination already; keep the check
+        // here as well so the console cannot be constructed insecurely.
+        if (!is_loopback_listen(listen_) && token_.empty()) {
+            throw std::runtime_error(
+                "the admin console needs server.admin_token when it listens on a non-loopback "
+                "address");
+        }
         if (!is_loopback_listen(listen_)) {
-            std::fprintf(stderr,
-                         "warning: admin console is bound to a non-loopback address (%s); it has "
-                         "no authentication\n",
-                         bound_.c_str());
             audit("admin.listen", "warning", "non-loopback admin listener " + bound_);
         }
         accept_next();
@@ -529,7 +702,8 @@ class Server::Impl {
         }
     }
 
-    http::response<http::string_body> handle(const http::request<http::string_body>& request);
+    http::response<http::string_body> handle(const http::request<http::string_body>& request,
+                                             bool peer_is_loopback);
 
    private:
     class Session;
@@ -540,9 +714,14 @@ class Server::Impl {
     std::string audit_page();
     std::string config_page();
     std::string edit_page(const fs::path& file, const std::string& content);
+    http::response<http::string_body> confirm_page(unsigned version, const std::string& action,
+                                                   const Form& fields,
+                                                   const std::string& prompt);
 
     runtime::Manager& manager_;
     std::string listen_;
+    std::string token_;
+    bool allow_sensitive_changes_ = false;
     net::io_context ioc_{1};
     std::unique_ptr<tcp::acceptor> acceptor_;
     std::string bound_;
@@ -569,9 +748,15 @@ class Server::Impl::Session : public std::enable_shared_from_this<Server::Impl::
             return;
         }
         request_ = parser_->release();
+        bool peer_is_loopback = false;
+        {
+            beast::error_code peer_error;
+            const auto endpoint = socket_.remote_endpoint(peer_error);
+            peer_is_loopback = !peer_error && endpoint.address().is_loopback();
+        }
         http::response<http::string_body> response;
         try {
-            response = impl_.handle(request_);
+            response = impl_.handle(request_, peer_is_loopback);
         } catch (const std::exception& failure) {
             response = error_page(request_.version(), http::status::internal_server_error,
                                   failure.what());
@@ -785,23 +970,48 @@ std::string Server::Impl::edit_page(const fs::path& file, const std::string& con
 }
 
 http::response<http::string_body> Server::Impl::handle(
-    const http::request<http::string_body>& request) {
+    const http::request<http::string_body>& request, bool peer_is_loopback) {
     const unsigned version = request.version();
-    if (!host_allowed(std::string(request[http::field::host]))) {
-        return error_page(version, http::status::forbidden,
-                          "admin console only answers requests addressed to the loopback host");
+
+    // With a token, the console may be exposed beyond loopback; the token is
+    // the boundary and the Host check (which only exists to stop DNS
+    // rebinding) is unnecessary. Without one, only a loopback peer and a
+    // loopback Host are accepted.
+    if (!token_.empty()) {
+        const std::string header = std::string(request[http::field::authorization]);
+        const std::string expected = "Bearer " + token_;
+        if (!crypto::constant_time_equal(header, expected)) {
+            auto response = error_page(version, http::status::unauthorized,
+                                       "a bearer token is required");
+            response.set(http::field::www_authenticate, "Bearer");
+            return response;
+        }
+    } else {
+        if (!peer_is_loopback) {
+            return error_page(version, http::status::forbidden,
+                              "the admin console only accepts loopback connections");
+        }
+        if (!host_allowed(std::string(request[http::field::host]))) {
+            return error_page(version, http::status::forbidden,
+                              "admin console only answers requests addressed to the loopback host");
+        }
     }
 
-    // The console has no login, so a browser on this machine is the only
-    // thing standing between a visited web page and the admin API. Cross-site
-    // form posts carry an Origin that does not match Host; same-origin posts
-    // and command-line clients (no Origin) are accepted.
-    const std::string origin(request["Origin"]);
-    if (request.method() == http::verb::post && !origin.empty()) {
-        const std::string expected = "http://" + std::string(request[http::field::host]);
-        if (origin != expected) {
-            return error_page(version, http::status::forbidden,
-                              "cross-site form submissions are refused");
+    // In the tokenless case the console trusts "a browser on this machine", so
+    // the only thing standing between a visited web page and the admin API is
+    // the same-origin check. Cross-site form posts carry an Origin that does
+    // not match Host; same-origin posts and command-line clients (no Origin)
+    // are accepted. With a token, a cross-site form cannot add the
+    // Authorization header, so the check is unnecessary (and would wrongly
+    // reject a TLS-terminating proxy that forwards an https Origin).
+    if (token_.empty()) {
+        const std::string origin(request["Origin"]);
+        if (request.method() == http::verb::post && !origin.empty()) {
+            const std::string expected = "http://" + std::string(request[http::field::host]);
+            if (origin != expected) {
+                return error_page(version, http::status::forbidden,
+                                  "cross-site form submissions are refused");
+            }
         }
     }
 
@@ -812,6 +1022,9 @@ http::response<http::string_body> Server::Impl::handle(
     const std::string query =
         question == std::string::npos ? std::string() : target.substr(question + 1);
     const Form form = request.method() == http::verb::post ? parse_form(request.body()) : Form{};
+    const Form query_form = parse_form(query);
+    const std::string notice = form_value(query_form, "notice");
+    const std::string error_message = form_value(query_form, "error");
 
     const auto service = manager_.service();
     const fs::path main_path(manager_.config_path());
@@ -829,27 +1042,32 @@ http::response<http::string_body> Server::Impl::handle(
                                  "text/plain; version=0.0.4; charset=utf-8");
         }
         if (path == "/" && request.method() == http::verb::get) {
-            return page(version, "总览", "", "", dashboard());
+            return page(version, "总览", notice, error_message, dashboard());
         }
         if (path == "/reload" && request.method() == http::verb::post) {
             std::string error;
             const bool ok = manager_.reload(&error);
             audit("admin.reload", ok ? "success" : "failure", error);
-            return page(version, "总览", ok ? "配置已重新加载。" : "", ok ? "" : error,
-                        dashboard());
+            return redirect_with_message("/", ok ? "配置已重新加载。" : "", ok ? "" : error,
+                                         version);
         }
         if (path == "/sessions" && request.method() == http::verb::get) {
-            return page(version, "会话", "", "", sessions_page());
+            return page(version, "会话", notice, error_message, sessions_page());
         }
         if (path == "/sessions/revoke" && request.method() == http::verb::post) {
             const std::string id = form_value(form, "id");
+            if (form_value(form, "confirm") != "yes") {
+                return confirm_page(version, "/sessions/revoke",
+                                    {{"id", id}, {"confirm", "yes"}},
+                                    "确定要踢出该会话吗？");
+            }
             const bool revoked = !id.empty() && service->system().revoke_session(id);
             audit("admin.session.revoke", revoked ? "success" : "failure", id);
-            return page(version, "会话", revoked ? "会话已踢出。" : "",
-                        revoked ? "" : "找不到该会话。", sessions_page());
+            return redirect_with_message("/sessions", revoked ? "会话已踢出。" : "",
+                                         revoked ? "" : "找不到该会话。", version);
         }
         if (path == "/users" && request.method() == http::verb::get) {
-            return page(version, "用户", "", "", users_page());
+            return page(version, "用户", notice, error_message, users_page());
         }
         if (path == "/users/add" && request.method() == http::verb::post) {
             const std::string ns = form_value(form, "ns");
@@ -886,13 +1104,21 @@ http::response<http::string_body> Server::Impl::handle(
                     error = failure.what();
                 }
             }
-            return page(version, "用户", notice, error, users_page());
+            return redirect_with_message("/users", notice, error, version);
         }
         if ((path == "/users/passwd" || path == "/users/disable" || path == "/users/enable" ||
              path == "/users/reset-totp") &&
             request.method() == http::verb::post) {
             const std::string ns = form_value(form, "ns");
             const std::string username = form_value(form, "username");
+            if ((path == "/users/disable" || path == "/users/reset-totp") &&
+                form_value(form, "confirm") != "yes") {
+                return confirm_page(
+                    version, path,
+                    {{"ns", ns}, {"username", username}, {"confirm", "yes"}},
+                    path == "/users/disable" ? "确定要禁用该用户吗？现有会话不会立即失效。"
+                                             : "确定要重置该用户的 TOTP 与恢复码吗？");
+            }
             std::string notice;
             std::string error;
 
@@ -938,13 +1164,13 @@ http::response<http::string_body> Server::Impl::handle(
                     error = failure.what();
                 }
             }
-            return page(version, "用户", notice, error, users_page());
+            return redirect_with_message("/users", notice, error, version);
         }
         if (path == "/audit" && request.method() == http::verb::get) {
-            return page(version, "审计", "", "", audit_page());
+            return page(version, "审计", notice, error_message, audit_page());
         }
         if (path == "/config" && request.method() == http::verb::get) {
-            return page(version, "配置", "", "", config_page());
+            return page(version, "配置", notice, error_message, config_page());
         }
         if (path == "/config/edit" && request.method() == http::verb::get) {
             const Form query_form = parse_form(query);
@@ -955,7 +1181,7 @@ http::response<http::string_body> Server::Impl::handle(
                 return page(version, "配置", "", error, config_page());
             }
             try {
-                return page(version, "编辑配置", "", "",
+                return page(version, "编辑配置", notice, error_message,
                             edit_page(*file, read_file(*file)));
             } catch (const std::exception& failure) {
                 return page(version, "配置", "", failure.what(), config_page());
@@ -971,6 +1197,23 @@ http::response<http::string_body> Server::Impl::handle(
                 return page(version, "配置", "", error, config_page());
             }
 
+            if (!allow_sensitive_changes_) {
+                std::string before;
+                try {
+                    before = read_file(*file);
+                } catch (const std::exception&) {
+                    // No readable current file: treat every sensitive key as new.
+                }
+                if (const auto key = sensitive_change(before, content); key.has_value()) {
+                    audit("admin.config.denied", "denied", *key);
+                    return page(version, "编辑配置", "",
+                                "该文件会改动敏感键 " + *key +
+                                    "（路径、监听地址或凭据）。如需允许，请先在配置中设置 "
+                                    "server.admin_allow_sensitive_changes = true 并重启。",
+                                edit_page(*file, content));
+                }
+            }
+
             const Validation validation = validate_content(main_path, sites_dir, *file, content);
             if (!validation.ok) {
                 return page(version, "编辑配置", "", join(validation.messages, "；"),
@@ -981,20 +1224,42 @@ http::response<http::string_body> Server::Impl::handle(
                             edit_page(*file, content));
             }
 
+            // Keep the last good file. A failed reload then puts the old
+            // content back, so a restart never picks up a config the running
+            // process rejected.
+            const fs::path backup = file->string() + ".bak";
+            std::error_code copy_code;
+            fs::copy_file(*file, backup, fs::copy_options::overwrite_existing, copy_code);
+            if (copy_code) {
+                return page(version, "编辑配置", "",
+                            "无法备份当前文件: " + copy_code.message(), edit_page(*file, content));
+            }
+
             const bool written = write_config_file(*file, content, &error);
-            audit("admin.config.save", written ? "success" : "failure", file->string());
             if (!written) {
+                audit("admin.config.save", "failure", file->string());
                 return page(version, "编辑配置", "", error, edit_page(*file, content));
             }
 
             std::string reload_error;
             if (!manager_.reload(&reload_error)) {
+                // Restore the previous bytes and reload them so the running
+                // service and the file on disk stay in sync.
+                std::error_code restore_code;
+                fs::copy_file(backup, *file, fs::copy_options::overwrite_existing, restore_code);
+                std::string ignored;
+                (void)manager_.reload(&ignored);
+                audit("admin.config.save", "failure",
+                      file->string() + ": " + reload_error +
+                          (restore_code ? " (restore failed)" : " (restored)"));
                 return page(version, "编辑配置",
-                            "文件已写入，但重新加载失败（旧配置仍在运行）。", reload_error,
-                            edit_page(*file, content));
+                            "重新加载失败，已恢复为保存前的内容。" +
+                                std::string(restore_code ? "（但恢复文件失败，请手工检查）" : ""),
+                            reload_error, edit_page(*file, read_file(*file)));
             }
-            return page(version, "编辑配置", "已保存并重新加载。", "",
-                        edit_page(*file, content));
+            audit("admin.config.save", "success", file->string());
+            return redirect_with_message("/config/edit?file=" + url_encode(file->string()),
+                                         "已保存并重新加载。", "", version);
         }
         return error_page(version, http::status::not_found, "not found");
     } catch (const std::exception& failure) {
@@ -1002,8 +1267,25 @@ http::response<http::string_body> Server::Impl::handle(
     }
 }
 
-Server::Server(runtime::Manager& manager, std::string listen)
-    : impl_(std::make_unique<Impl>(manager, std::move(listen))) {}
+http::response<http::string_body> Server::Impl::confirm_page(unsigned version,
+                                                             const std::string& action,
+                                                             const Form& fields,
+                                                             const std::string& prompt) {
+    std::string body = "<h2>请确认</h2><p>" + escape(prompt) + "</p>";
+    body += "<form method=\"post\" action=\"" + escape(action) + "\">";
+    for (const auto& [name, value] : fields) {
+        body += "<input type=\"hidden\" name=\"" + escape(name) + "\" value=\"" + escape(value) +
+                "\">";
+    }
+    body += "<button class=\"primary\" type=\"submit\">确认</button>";
+    body += "<a href=\"/\" style=\"margin-left:8px\">取消</a></form>";
+    return page(version, "请确认", "", "", body);
+}
+
+Server::Server(runtime::Manager& manager, std::string listen, std::string token,
+               bool allow_sensitive_changes)
+    : impl_(std::make_unique<Impl>(manager, std::move(listen), std::move(token),
+                                   allow_sensitive_changes)) {}
 
 Server::~Server() = default;
 

@@ -36,8 +36,10 @@ curl -s http://127.0.0.1:9091/metrics
 ```
 
 The admin console (default `127.0.0.1:9091`) offers overview, sessions, users,
-audit, a config editor and `/metrics`. By design it has **no authentication**;
-reach it only locally or through an SSH tunnel.
+audit, a config editor and `/metrics`. Without `admin_token` it only accepts
+local connections, so reach it locally or through an SSH tunnel; a
+non-loopback listener requires `admin_allow_remote = true` and `admin_token`
+and otherwise refuses to start.
 
 ## 3. Configuration changes and hot reload
 
@@ -273,7 +275,7 @@ Common metrics:
 | TOTP never matches | Check NTP; TOTP accepts a ±1 window of 30 seconds |
 | OAuth callback `redirect_uri` mismatch | `server.public_url` must match the provider registration byte for byte |
 | Ticket mode returns 401 | Check the njs version, whether `policy/<site>.json` was exported, and that nginx and the service share `ticket.key` |
-| Admin console unreachable | Confirm `admin_listen` is non-empty and loopback-only; a non-loopback bind logs a warning and an audit event at startup |
+| Admin console unreachable | Confirm `admin_listen` is non-empty; without a token only loopback connections are accepted, and a non-loopback listener requires `admin_token` and `admin_allow_remote` |
 
 When debugging, start from `request_id` in `journalctl` and the audit trail,
 then correlate proxy logs through `X-Request-Id`.

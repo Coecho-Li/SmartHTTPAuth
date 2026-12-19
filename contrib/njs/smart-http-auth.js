@@ -374,7 +374,17 @@ function filter(r) {
     if (r.variables.scheme === 'https') {
         cookie += '; Secure';
     }
-    r.headersOut['Set-Cookie'] = cookie;
+    // Append instead of assigning: the upstream response may already carry
+    // its own Set-Cookie headers (application sessions, experiments, ...), and
+    // replacing the header would silently drop them.
+    const existing = r.headersOut['Set-Cookie'];
+    if (Array.isArray(existing)) {
+        existing.push(cookie);
+    } else if (typeof existing === 'string' && existing.length > 0) {
+        r.headersOut['Set-Cookie'] = [existing, cookie];
+    } else {
+        r.headersOut['Set-Cookie'] = cookie;
+    }
 }
 
 export default { access, filter };

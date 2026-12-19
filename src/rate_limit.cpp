@@ -39,6 +39,23 @@ void MemoryRateLimiter::reset(std::string_view key) {
     entries_.erase(std::string(key));
 }
 
+std::int64_t MemoryRateLimiter::retry_after(std::string_view key, std::int64_t now) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(std::string(key));
+    if (it == entries_.end()) {
+        return 0;
+    }
+    const std::int64_t elapsed = now - it->second.window_start;
+    if (elapsed >= window_ms_) {
+        return 0;
+    }
+    if (it->second.count < max_attempts_) {
+        return 0;
+    }
+    const std::int64_t remaining = window_ms_ - elapsed;
+    return remaining <= 0 ? 0 : (remaining + 999) / 1000;
+}
+
 std::size_t MemoryRateLimiter::purge(std::int64_t now) {
     std::lock_guard lock(mutex_);
     std::size_t removed = 0;
@@ -76,6 +93,19 @@ bool DatabaseRateLimiter::record_failure(std::string_view key, std::int64_t now)
 }
 
 void DatabaseRateLimiter::reset(std::string_view key) { store_.delete_rate(key); }
+
+std::int64_t DatabaseRateLimiter::retry_after(std::string_view key, std::int64_t now) const {
+    const auto bucket = store_.get_rate(key);
+    if (!bucket.has_value()) {
+        return 0;
+    }
+    const std::int64_t elapsed = now - bucket->window_start;
+    if (elapsed >= window_ms_ || bucket->count < max_attempts_) {
+        return 0;
+    }
+    const std::int64_t remaining = window_ms_ - elapsed;
+    return remaining <= 0 ? 0 : (remaining + 999) / 1000;
+}
 
 std::size_t DatabaseRateLimiter::purge(std::int64_t now) {
     return store_.prune_rates(now - window_ms_);

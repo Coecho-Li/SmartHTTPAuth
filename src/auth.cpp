@@ -4,6 +4,7 @@
 #include "crypto.hpp"
 #include "expression.hpp"
 #include "json.hpp"
+#include "log.hpp"
 #include "metrics.hpp"
 #include "oauth.hpp"
 #include "secret_box.hpp"
@@ -97,6 +98,17 @@ std::string join_factors(const std::vector<std::string>& factors) {
         out += factor;
     }
     return out;
+}
+
+// True when the session has proved something beyond the password. Used to
+// decide whether replacing an enrolled second factor needs a step-up.
+bool has_second_factor(std::string_view factors) {
+    for (const std::string& factor : split_factors(factors)) {
+        if (factor != "password") {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string json_string(const json::Value& object, std::string_view name) {
@@ -240,6 +252,61 @@ Service::Service(config::Config config, std::shared_ptr<store::SystemStore> syst
             throw std::runtime_error("cannot open audit.file " + *config_.audit.file);
         }
     }
+
+    background_worker_ = std::thread([this] {
+        for (;;) {
+            std::function<void()> task;
+            {
+                std::unique_lock lock(background_mutex_);
+                background_cv_.wait(lock, [this] { return background_stop_ || !background_.empty(); });
+                if (background_.empty()) {
+                    return;  // stop requested and nothing left to run
+                }
+                task = std::move(background_.front());
+                background_.pop_front();
+            }
+            try {
+                task();
+            } catch (const std::exception& error) {
+                log::write(log::Level::Error, "background task failed", {{"error", error.what()}});
+            } catch (...) {
+                log::write(log::Level::Error, "background task failed", {{"error", "unknown"}});
+            }
+            {
+                std::lock_guard lock(background_mutex_);
+                --background_pending_;
+            }
+            background_cv_.notify_all();
+        }
+    });
+}
+
+Service::~Service() {
+    {
+        std::lock_guard lock(background_mutex_);
+        background_stop_ = true;
+    }
+    background_cv_.notify_all();
+    if (background_worker_.joinable()) {
+        background_worker_.join();
+    }
+}
+
+void Service::enqueue_background(std::function<void()> task) {
+    {
+        std::lock_guard lock(background_mutex_);
+        if (background_stop_) {
+            return;
+        }
+        background_.push_back(std::move(task));
+        ++background_pending_;
+    }
+    background_cv_.notify_one();
+}
+
+void Service::drain_background() {
+    std::unique_lock lock(background_mutex_);
+    background_cv_.wait(lock, [this] { return background_pending_ == 0; });
 }
 
 users::UserSource& Service::source_for(std::string_view ns) {
@@ -267,7 +334,19 @@ const config::Site* Service::site_for_host(std::string_view host) const {
 }
 
 std::string Service::cookie_name(const config::Site& site) const {
-    const std::string stem = site.sso_group.has_value() ? *site.sso_group : site.ns;
+    // Sites only share a cookie when the operator asked for it: an explicit
+    // sso_group, or the historical namespace-wide sharing enabled by
+    // `session.cookie_scope = "namespace"`. The default keeps one cookie per
+    // site, so a login on a weakly protected site cannot be replayed on its
+    // neighbour.
+    std::string stem;
+    if (site.sso_group.has_value()) {
+        stem = *site.sso_group;
+    } else if (config_.session.cookie_scope == config::SessionCookieScope::Namespace) {
+        stem = site.ns;
+    } else {
+        stem = site.id;
+    }
     std::string name = "sha_";
     for (const char c : stem) {
         const bool valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -349,6 +428,21 @@ void Service::audit(const config::Site& site,
     }
 }
 
+std::int64_t Service::login_retry_after(const config::Site& site, std::string_view ip,
+                                        std::string_view username, std::int64_t now) {
+    const std::string key = "login|" + site.id + "|" + std::string(ip);
+    std::int64_t wait = limiter_->retry_after(key, now);
+    if (config_.security.login_rate_limit_by_user) {
+        const std::string user_key =
+            "login_user|" + site.id + "|" + users::lowercase_ascii(username);
+        const std::int64_t user_wait = limiter_->retry_after(user_key, now);
+        if (user_wait > wait) {
+            wait = user_wait;
+        }
+    }
+    return wait;
+}
+
 LoginResult Service::login_password(const config::Site& site,
                                     std::string_view username,
                                     std::string_view password,
@@ -357,7 +451,25 @@ LoginResult Service::login_password(const config::Site& site,
     LoginResult result;
     LoginMetric login_metric{result.status};
     const std::string key = "login|" + site.id + "|" + context.ip;
-    if (limiter_->blocked(key, now)) {
+    // Counting per account as well stops spraying from many addresses. It also
+    // lets an attacker lock a known account for one window, so it is a
+    // configurable trade-off (`security.login_rate_limit_by_user`).
+    const bool per_user = config_.security.login_rate_limit_by_user;
+    const std::string user_key =
+        "login_user|" + site.id + "|" + users::lowercase_ascii(username);
+    const auto blocked = [&] {
+        if (limiter_->blocked(key, now)) {
+            return true;
+        }
+        return per_user && limiter_->blocked(user_key, now);
+    };
+    const auto record_failure = [&] {
+        limiter_->record_failure(key, now);
+        if (per_user) {
+            limiter_->record_failure(user_key, now);
+        }
+    };
+    if (blocked()) {
         result.status = LoginStatus::RateLimited;
         result.detail = "too many failed attempts";
         return result;
@@ -369,7 +481,7 @@ LoginResult Service::login_password(const config::Site& site,
         if (!dummy_hash_.empty()) {
             (void)crypto::verify_password(password, dummy_hash_);
         }
-        limiter_->record_failure(key, now);
+        record_failure();
         audit(site, nullptr, username, "login", "failure", context, "unknown user", now);
         result.status = LoginStatus::InvalidCredentials;
         return result;
@@ -377,7 +489,7 @@ LoginResult Service::login_password(const config::Site& site,
 
     const crypto::PasswordCheck check = crypto::verify_password(password, found->password_hash);
     if (check != crypto::PasswordCheck::Match) {
-        limiter_->record_failure(key, now);
+        record_failure();
         audit(site, &*found, username, "login", "failure", context,
               check == crypto::PasswordCheck::Unsupported ? "unsupported hash" : "bad password",
               now);
@@ -399,6 +511,9 @@ LoginResult Service::login_password(const config::Site& site,
     }
 
     limiter_->reset(key);
+    if (per_user) {
+        limiter_->reset(user_key);
+    }
     maybe_rehash_password(site, *found, password, now);
 
     session::NewSession new_session;
@@ -441,8 +556,26 @@ AuthzResult Service::authorize(const config::Site& site,
                                                             : "unknown session";
         return result;
     }
-    if (record.ns != site.ns) {
-        result.detail = "session namespace mismatch";
+    const std::string_view mode = config::to_string(site.mode);
+    const bool same_site = record.site == site.id && std::string_view(record.mode) == mode;
+    const bool shared_group =
+        site.sso_group.has_value() && record.ns == site.ns &&
+        std::string_view(record.mode) == mode &&
+        config_.sites.end() !=
+            std::find_if(config_.sites.begin(), config_.sites.end(),
+                         [&](const config::Site& other) {
+                             return other.id == record.site &&
+                                    other.sso_group == site.sso_group;
+                         });
+    const bool shared_namespace =
+        config_.session.cookie_scope == config::SessionCookieScope::Namespace &&
+        record.ns == site.ns && std::string_view(record.mode) == mode;
+    if (!same_site && !shared_group && !shared_namespace) {
+        // A session belongs to exactly one site unless the operator opted
+        // into sharing (SSO group or namespace-wide cookies). Sharing a
+        // namespace must not silently let a session issued for one site
+        // satisfy another site's policy thresholds.
+        result.detail = "session site mismatch";
         return result;
     }
 
@@ -712,7 +845,15 @@ int Service::add_factor(const config::Site& /*site*/,
                         std::string_view session_id,
                         std::string_view factor,
                         const store::SessionRecord& record) {
-    std::vector<std::string> factors = split_factors(record.factors);
+    // Serialize and re-read the row: two concurrent step-ups (TOTP in one tab,
+    // recovery in another) must not overwrite each other, which would drop a
+    // factor and lower the score.
+    std::lock_guard lock(factor_mutex_);
+    store::SessionRecord latest = record;
+    if (const auto stored = system_->find_session(session_id); stored.has_value()) {
+        latest = *stored;
+    }
+    std::vector<std::string> factors = split_factors(latest.factors);
     if (std::find(factors.begin(), factors.end(), factor) == factors.end()) {
         factors.emplace_back(factor);
     }
@@ -1029,6 +1170,25 @@ EnrollResult Service::begin_totp_enrollment(const config::Site& site,
         return result;
     }
 
+    // Overwriting an existing secret (or adding a new factor next to an
+    // existing one) with only the password re-locks the account to whoever
+    // holds that password, defeating the factor. Require a session that
+    // already proved a second factor.
+    if (config_.security.rebind_requires_step_up && !has_second_factor(record.factors)) {
+        const bool has_factor = [&] {
+            store::SqlUserStore* store = sql_store_for(site);
+            return manager->totp_enrolled(user.id) ||
+                   (store != nullptr && !store->list_webauthn(user.id, {}).empty());
+        }();
+        if (has_factor) {
+            result.status = EnrollResult::Status::StepUpRequired;
+            result.detail = "enrolling a factor requires a step-up";
+            audit(site, &user, user.username, "mfa_enroll", "denied", context,
+                  "step-up required", now);
+            return result;
+        }
+    }
+
     try {
         result.enrollment = manager->begin_totp(user, site.id, now);
     } catch (const std::exception& error) {
@@ -1286,6 +1446,7 @@ PasswordResetRequestResult Service::request_password_reset(const config::Site& s
 
     // A second request inside the limiter window can still replace the link;
     // insert_reset_token drops the previous one so only the newest works.
+    std::string link;
     try {
         const std::string token = crypto::random_token(32);
         store::ResetTokenRecord record;
@@ -1297,29 +1458,45 @@ PasswordResetRequestResult Service::request_password_reset(const config::Site& s
                                       .count();
         store->insert_reset_token(record);
 
-        const std::string link = base + "/auth/reset?site=" + query_escape(site.id) +
-                                 "&token=" + query_escape(token);
-        smtp::Message message;
-        message.to = user->email;
-        message.subject = "重置密码 - " + site.id;
-        message.body = "请打开下面的链接重置密码，链接 10 分钟内有效且只能使用一次：\n" +
-                       link + "\n\n"
-                       "Open the link below to reset your password. It is valid for 10 minutes "
-                       "and can be used once:\n" + link + "\n\n" +
-                       "如果不是你本人操作，请忽略此邮件。\n"
-                       "If you did not request a reset, ignore this message.\n";
-        smtp::send(*config_.smtp, message);
+        link = base + "/auth/reset?site=" + query_escape(site.id) +
+               "&token=" + query_escape(token);
     } catch (const std::exception& error) {
-        // Leave no usable token behind when the mail never left the process.
-        store->delete_reset_tokens(user->id);
-        audit(site, &*user, user->username, "password_reset_request", "failure", context,
-              "smtp", now);
         result.status = PasswordResetRequestResult::Status::Internal;
         result.detail = error.what();
         return result;
     }
 
-    audit(site, &*user, user->username, "password_reset_request", "success", context, "", now);
+    // Deliver out of band. The caller always gets the same answer, and the
+    // response time no longer depends on whether the account exists: a
+    // synchronous SMTP round trip made unknown addresses answer instantly.
+    const config::Site site_copy = site;
+    const users::User user_copy = *user;
+    const config::Smtp smtp_copy = *config_.smtp;
+    enqueue_background([this, site_copy, user_copy, smtp_copy, link, now, context] {
+        smtp::Message message;
+        message.to = user_copy.email;
+        message.subject = "重置密码 - " + site_copy.id;
+        message.body = "请打开下面的链接重置密码，链接 10 分钟内有效且只能使用一次：\n" + link +
+                       "\n\n"
+                       "Open the link below to reset your password. It is valid for 10 minutes "
+                       "and can be used once:\n" + link + "\n\n" +
+                       "如果不是你本人操作，请忽略此邮件。\n"
+                       "If you did not request a reset, ignore this message.\n";
+        try {
+            smtp::send(smtp_copy, message);
+        } catch (const std::exception& error) {
+            // Leave no usable token behind when the mail never left the process.
+            if (store::SqlUserStore* store = sql_store_for(site_copy); store != nullptr) {
+                store->delete_reset_tokens(user_copy.id);
+            }
+            audit(site_copy, &user_copy, user_copy.username, "password_reset_request", "failure",
+                  context, std::string("smtp: ") + error.what(), now);
+            return;
+        }
+        audit(site_copy, &user_copy, user_copy.username, "password_reset_request", "success",
+              context, "", now);
+    });
+
     result.status = PasswordResetRequestResult::Status::Ok;
     return result;
 }
@@ -1531,6 +1708,22 @@ WebAuthnOptionsResult Service::begin_webauthn_registration(
         return result;
     }
 
+    // A stolen password must not be enough to attach an attacker-controlled
+    // passkey to an account that already relies on MFA.
+    if (config_.security.rebind_requires_step_up && !has_second_factor(record.factors)) {
+        const bool has_totp = [&] {
+            mfa::Manager* manager = mfa_for(site);
+            return manager != nullptr && manager->totp_enrolled(user.id);
+        }();
+        if (has_totp || !store->list_webauthn(user.id, {}).empty()) {
+            result.status = WebAuthnOptionsResult::Status::StepUpRequired;
+            result.detail = "adding a factor requires a step-up";
+            audit(site, &user, user.username, "webauthn_register", "denied", context,
+                  "step-up required", now);
+            return result;
+        }
+    }
+
     try {
         const std::string challenge = crypto::random_token(32);
         webauthn::RegistrationOptions options;
@@ -1540,6 +1733,9 @@ WebAuthnOptionsResult Service::begin_webauthn_registration(
         options.user_handle = webauthn::user_handle(user.id);
         options.username = user.username;
         options.display_name = user.username;
+        options.require_user_verification =
+            config_.security.webauthn_user_verification ==
+            config::WebAuthnUserVerification::Required;
         for (const store::WebAuthnCredential& credential :
              store->list_webauthn(user.id, rp_id)) {
             options.exclude.push_back({credential.credential_id, credential.transports});
@@ -1611,6 +1807,9 @@ WebAuthnOptionsResult Service::begin_webauthn_assertion(
         webauthn::AssertionOptions options;
         options.challenge = challenge;
         options.rp_id = std::string(rp_id);
+        options.require_user_verification =
+            config_.security.webauthn_user_verification ==
+            config::WebAuthnUserVerification::Required;
         for (const store::WebAuthnCredential& credential : credentials) {
             options.allow.push_back({credential.credential_id, credential.transports});
         }
@@ -1678,7 +1877,9 @@ StepUpResult Service::finish_webauthn_registration(
         const std::string rp_id = json_string(state, "rp_id");
         const webauthn::Registration registration = webauthn::verify_registration(
             response_json, json_string(state, "challenge"),
-            {json_string(state, "origin")}, rp_id);
+            {json_string(state, "origin")}, rp_id,
+            config_.security.webauthn_user_verification ==
+                config::WebAuthnUserVerification::Required);
         for (const store::WebAuthnCredential& credential : store->list_webauthn(user.id, rp_id)) {
             if (credential.credential_id == registration.credential_id) {
                 result.status = StepUpResult::Status::Invalid;
@@ -1776,7 +1977,9 @@ StepUpResult Service::finish_webauthn_assertion(
 
         const webauthn::Assertion assertion = webauthn::verify_assertion(
             response_json, json_string(state, "challenge"), {json_string(state, "origin")},
-            rp_id, matched->public_key, matched->sign_count, webauthn::user_handle(user.id));
+            rp_id, matched->public_key, matched->sign_count, webauthn::user_handle(user.id),
+            config_.security.webauthn_user_verification ==
+                config::WebAuthnUserVerification::Required);
         const std::int64_t sign_count =
             assertion.sign_count > matched->sign_count ? assertion.sign_count
                                                        : matched->sign_count;

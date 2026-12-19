@@ -78,7 +78,7 @@ sudo install -d -m 0750 -o smart-http-auth -g smart-http-auth \
 # /etc/smart-http-auth/config.toml
 [server]
 listen = "unix:/run/smart-http-auth/auth.sock"
-admin_listen = "127.0.0.1:9091"      # 设为 "" 可关闭
+admin_listen = "127.0.0.1:9091"      # 设为 "" 可关闭；非回环监听需 admin_allow_remote + admin_token
 data_dir = "/var/lib/smart-http-auth"
 log_format = "text"                  # text | json
 

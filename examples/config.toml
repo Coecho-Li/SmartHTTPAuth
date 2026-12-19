@@ -8,9 +8,26 @@
 # 反向代理连接的 Unix socket；站点自己的 listen 会覆盖它。
 listen = "unix:/run/smart-http-auth/auth.sock"
 
-# Admin console: loopback only, no authentication by design.
-# Set to "" to disable. 管理端：仅本机，无鉴权；设为空字符串即关闭。
+# Admin console: loopback only by default. The console has no login page, so a
+# non-loopback listener is refused unless a bearer token is configured.
+# Set to "" to disable. 管理端：默认仅本机；控制台无登录页，监听非回环地址时必须
+# 配置 token。设为空字符串即关闭。
 admin_listen = "127.0.0.1:9091"
+# admin_allow_remote = false        # required for a non-loopback admin_listen
+# admin_token = "at-least-16-chars" # Bearer token when the console is exposed
+# admin_allow_sensitive_changes = false  # allow edits that move data/log files,
+#                                        # change listen addresses or DSNs
+
+# Reverse proxy trust. The documented deployments always sit behind nginx,
+# which supplies the client address and scheme; set false when the service is
+# reachable directly.
+trust_forwarded_headers = true
+# X-Forwarded-For layout: "last" for proxies that append
+# ($proxy_add_x_forwarded_for), "first" for proxies that pass a single entry.
+forwarded_for = "last"
+# Require X-Forwarded-For on auth requests. Recommended for unix sockets: the
+# peer is always "unix" otherwise, so all clients share one rate-limit bucket.
+require_forwarded_for = false
 
 # Runtime data: sessions DB (sqlite), ticket key, exported policy files.
 # 运行数据目录：会话库、票据密钥、导出的策略文件。
@@ -41,6 +58,12 @@ idle = "12h"              # sliding idle timeout / 滑动空闲超时
 absolute = "7d"           # absolute lifetime / 绝对上限
 remember = "30d"          # "remember me" lifetime / 记住我
 slide_interval = "60s"    # max DB write rate for last_seen / 滑动写库节流
+# One cookie per site by default. "namespace" restores the historical
+# behaviour where every site of a namespace shares one cookie; an explicit
+# sso_group shares the cookie either way.
+# 默认每个站点独立 Cookie；"namespace" 恢复同命名空间共享的旧行为，
+# 显式 sso_group 始终共享。
+cookie_scope = "site"     # site | namespace
 
 [ticket]
 # Zero-subrequest enforcement (nginx njs). Issued only for sites with
@@ -56,6 +79,15 @@ enumeration_protection = true   # do not reveal whether an account exists / 隐�
 rate_limit_backend = "memory"   # memory | database（database 存系统库，多实例共享）
 rate_limit_attempts = 5
 rate_limit_window = "15m"
+# Also count failures per account, not just per address: stops spraying from
+# many addresses, but lets an attacker lock a known account for one window.
+login_rate_limit_by_user = true
+# Replacing an enrolled factor (TOTP/passkey) or adding a new one to an
+# account that already uses MFA requires a session that already proved a
+# second factor. Turn off only for sites where users cannot step up.
+rebind_requires_step_up = true
+# WebAuthn user verification: "preferred" or "required".
+webauthn_user_verification = "preferred"
 
 [audit]
 retention = "90d"        # entries older than this are pruned / 过期审计会被清理
@@ -88,7 +120,9 @@ password_min_length = 10
 # SQL network stores: use a DSN instead of a path.
 # 网络数据库用 DSN 代替路径。
 # driver = "mysql"
-# dsn = "mysql://user:password@db.example.com:3306/smart_http_auth?sslmode=prefer"
+# dsn = "mysql://user:password@db.example.com:3306/smart_http_auth?sslmode=require"
+# MySQL: sslmode = disable | prefer | require | verify-ca | verify-full.
+# Only verify-ca/verify-full validate the server certificate chain.
 # driver = "postgres"
 # dsn = "postgres://user:password@db.example.com:5432/smart_http_auth?schema=auth&sslmode=require"
 # PostgreSQL 的 schema 只能是 [A-Za-z_][A-Za-z0-9_]{0,62}，必须预先存在；

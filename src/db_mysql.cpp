@@ -45,6 +45,8 @@ struct Dsn {
     std::string host;
     unsigned int port = 3306;
     std::string database;
+    bool tls = false;
+    bool verify_certificate = false;
 };
 
 Dsn parse_mysql_dsn(std::string_view dsn) {
@@ -72,10 +74,49 @@ Dsn parse_mysql_dsn(std::string_view dsn) {
     }
 
     const std::size_t slash = address.find('/');
-    if (slash == std::string_view::npos) {
+    if (slash == std::string::npos) {
         throw Error("mysql DSN is missing '/database'");
     }
-    parsed.database = std::string(address.substr(slash + 1));
+    std::string_view database = address.substr(slash + 1);
+    const std::size_t question = database.find('?');
+    if (question != std::string_view::npos) {
+        // The Connector/C API takes no DSN query string; historically the
+        // whole thing silently became part of the database name. Accept only
+        // the TLS switch the examples show and reject the rest.
+        const std::string_view query = database.substr(question + 1);
+        database = database.substr(0, question);
+        std::size_t start = 0;
+        while (start <= query.size()) {
+            const std::size_t amp = query.find('&', start);
+            const std::string_view pair =
+                query.substr(start, amp == std::string_view::npos ? std::string_view::npos
+                                                                  : amp - start);
+            const std::size_t equals = pair.find('=');
+            const std::string_view name = pair.substr(0, equals);
+            const std::string_view value =
+                equals == std::string_view::npos ? std::string_view{} : pair.substr(equals + 1);
+            if (name == "sslmode") {
+                if (value == "disable") {
+                    parsed.tls = false;
+                } else if (value == "prefer" || value == "require" || value == "required") {
+                    parsed.tls = true;
+                } else if (value == "verify-ca" || value == "verify-full") {
+                    parsed.tls = true;
+                    parsed.verify_certificate = true;
+                } else {
+                    throw Error("mysql DSN sslmode must be one of: disable, prefer, require, "
+                                "verify-ca, verify-full");
+                }
+            } else if (!name.empty()) {
+                throw Error("mysql DSN parameter \"" + std::string(name) + "\" is not supported");
+            }
+            if (amp == std::string_view::npos) {
+                break;
+            }
+            start = amp + 1;
+        }
+    }
+    parsed.database = std::string(database);
     const std::string_view host_port = address.substr(0, slash);
     const std::size_t host_colon = host_port.rfind(':');
     if (host_colon == std::string_view::npos) {
@@ -384,9 +425,23 @@ class MysqlDatabase final : public Database {
         unsigned int timeout = 10;
         mysql_options(handle_, MYSQL_OPT_CONNECT_TIMEOUT, &timeout);
 
+        unsigned long flags = CLIENT_FOUND_ROWS;
+        if (parsed.tls) {
+            // Request TLS and refuse a server that cannot negotiate it. The
+            // Connector/C API also reads CA paths from the default option
+            // files; `verify-ca`/`verify-full` additionally require a valid
+            // server certificate chain.
+            mysql_ssl_set(handle_, nullptr, nullptr, nullptr, nullptr, nullptr);
+            flags |= CLIENT_SSL;
+            if (parsed.verify_certificate) {
+                bool verify = true;
+                mysql_options(handle_, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify);
+            }
+        }
+
         if (mysql_real_connect(handle_, parsed.host.c_str(), parsed.user.c_str(),
                                parsed.password.c_str(), parsed.database.c_str(), parsed.port,
-                               nullptr, CLIENT_FOUND_ROWS) == nullptr) {
+                               nullptr, flags) == nullptr) {
             const std::string message = mysql_error(handle_);
             mysql_close(handle_);
             handle_ = nullptr;

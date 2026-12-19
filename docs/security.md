@@ -18,15 +18,19 @@ SmartHTTPAuth 是认证决策点，不代理业务流量、不终止 TLS、不�
 | 浏览器 | 不可信。所有 Cookie、表单、回调参数都按攻击者可控处理 |
 | OAuth provider | 通过 TLS 与明确的端点 URL 信任；不实现 OIDC discovery |
 | 系统库 / 用户库 | 存放会话、审计、MFA 状态；按最小权限授权 |
-| 管理端（`127.0.0.1:9091`） | 设计上**无鉴权**，信任“能连上 loopback 的人” |
+| 管理端（`127.0.0.1:9091`） | 默认**无鉴权**，信任“能连上 loopback 的人”；非回环监听必须有 Bearer token |
 
 关键推论：
 
-- 客户端 IP 取自 `X-Forwarded-For` 的**第一个**值。代理必须用
-  `proxy_set_header X-Forwarded-For $remote_addr;` 覆盖该头；如果代理保留
-  客户端传来的值，攻击者可以伪造 IP 绕过登录限速。
-- 站点识别依次使用 `X-Auth-Site`、站点自己的监听 socket、`Host`。共享
-  socket 时 `X-Auth-Site` 必须由代理写入，不能让浏览器直接提供。
+- 客户端 IP 默认取 `X-Forwarded-For` 的**最后一个**值，适合
+  `$proxy_add_x_forwarded_for`（追加）的代理；示例统一用
+  `proxy_set_header X-Forwarded-For $remote_addr;` 覆盖该头。若代理只传一个
+  值，`first` 与 `last` 等价。部署里始终覆盖该头，不要保留客户端提供的值。
+  设置在 `[server] forwarded_for = "first" | "last"`。服务直连时把
+  `trust_forwarded_headers` 设为 `false`，否则客户端可伪造地址。
+- 站点识别依次使用站点自己的监听 socket、`X-Auth-Site`、`Host`。共享
+  socket 时 `X-Auth-Site` 必须由代理写入，不能让浏览器直接提供；它与
+  `Host` 指向不同站点时请求被拒绝。
 - Cookie 的 `Secure` 属性由 `X-Forwarded-Proto: https` 决定。代理不设置
   该头，会话 Cookie 就会缺少 `Secure`。
 - WebAuthn 的 RP ID 取自规范化后的 `Host`，origin 取自
@@ -139,11 +143,12 @@ location /auth/ {
 ## 4. 管理端加固
 
 管理端（`server.admin_listen`，默认 `127.0.0.1:9091`）提供会话、用户、审计、
-指标、配置编辑与重载，**按设计没有登录**。能连上它的人就能改配置、建用户、
-吊销会话。因此：
+指标、配置编辑与重载。默认按“能连上 loopback 的人可信”设计；一旦监听非回环
+地址，就必须配置 Bearer token（否则启动失败）。因此：
 
-1. **只监听 loopback。** 配置成非 loopback 时启动会打印警告并写审计，但
-   服务仍会启动；不要依赖这个警告。
+1. **优先只监听 loopback。** 需要暴露时设置 `admin_allow_remote = true` 与
+   至少 16 字符的 `admin_token`，并在前面加 TLS/防火墙；无 token 时服务拒绝
+   启动，而不是打印警告后继续。
 2. **不要发布到公网或容器外。** Docker 示例只映射到宿主机 `127.0.0.1`。
 3. 远程访问用 SSH 隧道，而不是改监听地址：
 
@@ -152,12 +157,14 @@ location /auth/ {
    ```
 
 4. 用 systemd 的 `IPAddressAllow=localhost`（或防火墙）做第二层限制。
-5. 管理端的写操作要求 POST 且 `Origin` 与 `Host` 同源；这只是防止本机浏览器
-   的跨站表单，不是鉴权。
+5. 默认的“无 token、仅 loopback”模式下，写操作要求 POST 且 `Origin` 与 `Host`
+   同源；这只是防止本机浏览器的跨站表单，不是鉴权。
 6. 响应带 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、
    `Referrer-Policy: no-referrer` 与严格 CSP；不要用反向代理去掉这些头。
-7. 管理端配置保存是“校验 → 原子写 → 热重载”。失败时旧配置继续运行；但任何
-   能连上管理端的人都能改配置，所以访问控制必须在网络层完成。
+7. 管理端配置保存是“校验 → 备份 → 原子写 → 热重载”，重载失败会从 `.bak`
+   恢复并再次加载。会改变文件落点/监听地址/DSN 的键默认拒绝编辑，需显式
+   `admin_allow_sensitive_changes = true`；任何能连上管理端的人依然拥有配置
+   级权限，所以访问控制必须在网络层完成。
 8. 不需要管理端时把 `admin_listen` 设为 `""` 并重启：配置编辑、指标和会话
    页面都会关闭，CLI 仍然可用。
 
@@ -182,12 +189,20 @@ location /auth/ {
   “密码错误”。关闭它会加快登录，但会泄露账号是否存在。
 - 不要在配置、CSV、镜像或日志里写明文密码；OAuth/SMTP 秘密只写环境变量名，
   值放在 `secrets.env`（`0600`，仅 root 可读，systemd 读取后降权）。
+- 已绑定的第二因子不能被“密码 + 新绑定”覆盖：`rebind_requires_step_up =
+  true`（默认）时，替换 TOTP 或给已启用 MFA 的账号添加通行密钥，要求当前
+  会话已经通过一次现有因子（登录时完成 step-up，或访问需要更高阈值的路径）。
+  否则拿到密码的人可以直接把因子换成自己的。站点若无法让用户完成 step-up，
+  可显式关闭，但应同时收紧密码重置与密码策略。
 
 ## 6. 会话与 Cookie
 
-- Cookie 名：`sha_<sso_group>`（未分组时按站点命名空间），属性
-  `HttpOnly`、`SameSite=Lax`、`Path=/`，在 HTTPS 请求上追加 `Secure`，
-  共享组还会带 `Domain`。
+- Cookie 名：默认 `sha_<site id>`（每站独立）；声明 `sso_group` 时用
+  `sha_<sso_group>`，`[session] cookie_scope = "namespace"` 可恢复同命名空间
+  共享。属性 `HttpOnly`、`SameSite=Lax`、`Path=/`，在 HTTPS 请求上追加
+  `Secure`，共享组还会带 `Domain`。
+- 会话只对签发它的站点有效；只有显式 `sso_group` / `cookie_scope =
+  "namespace"` 才允许跨站复用，且目标站点仍按其自身阈值重新评估。
 - 会话是服务端状态：Cookie 里只有随机 ID，删除数据库记录立即失效
   （`auth_request` 模式）。
 - 时长：默认空闲 12 小时、绝对 7 天、记住我 30 天；站点可用 `[session]`
@@ -338,7 +353,7 @@ SQLite 的系统库与用户库只适合单实例：文件权限应限制为服�
       `ProtectSystem=strict`、`ProtectHome`、`PrivateTmp` 等加固项；
 - [ ] `/etc/smart-http-auth` 为 `0750`，`secrets.env` 为 `0600`；
 - [ ] `<data_dir>` 为 `0700`，四个密钥为 `0600`，且不在配置目录/版本库；
-- [ ] `admin_listen` 为 loopback 或空；远程访问走 SSH 隧道；
+- [ ] `admin_listen` 为 loopback 或空；远程访问走 SSH 隧道，或在 TLS 后配置 `admin_token`；
 - [ ] 代理覆盖 `X-Forwarded-For`、`X-Forwarded-Proto`、`Host`、
       `X-Auth-Site`，不透传客户端值；
 - [ ] 只反代 `/_auth` 与 `/auth/*`，业务流量不经过本服务；

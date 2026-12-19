@@ -9,15 +9,18 @@
 
 namespace sha::admin {
 
-// Loopback-only management console. It deliberately has no authentication:
-// the security boundary is the loopback interface. Config edits are validated
-// in a sandbox before the real file is replaced.
+// Loopback-only management console. The security boundary is the loopback
+// interface; binding it elsewhere requires a bearer token, which the config
+// validation enforces. Config edits are validated in a sandbox before the real
+// file is replaced, and keys that redirect filesystem writes are refused unless
+// `admin_allow_sensitive_changes` is enabled.
 //
 // `listen` accepts `host:port` (also `tcp:host:port`); port 0 asks the kernel
 // for a free port, which tests use together with bound().
 class Server {
    public:
-    Server(runtime::Manager& manager, std::string listen);
+    Server(runtime::Manager& manager, std::string listen, std::string token = {},
+           bool allow_sensitive_changes = false);
     ~Server();
 
     void run();

@@ -206,7 +206,7 @@ void test_pages_and_sessions() {
     const std::string host = target.host + ":" + target.port;
     const auto same_site = send(target, http::verb::post, "/reload", "",
                                 {{"Host", host}, {"Origin", "http://" + host}});
-    check(same_site.result() == http::status::ok, "same-origin POST is accepted");
+    check(same_site.result() == http::status::see_other, "same-origin POST is accepted");
 
     // A live session row: the console must list and revoke it.
     sha::store::SessionRecord record;
@@ -229,9 +229,16 @@ void test_pages_and_sessions() {
     check(sessions.body().find("sess-test-1") != std::string::npos,
           "sessions page lists the session");
 
-    const auto revoked =
+    const auto confirm =
         send(target, http::verb::post, "/sessions/revoke", "id=sess-test-1");
-    check(revoked.result() == http::status::ok, "revoke answers");
+    check(confirm.result() == http::status::ok &&
+              confirm.body().find("请确认") != std::string::npos,
+          "revoking a session asks for confirmation");
+    const auto pending = manager.service()->system().find_session("sess-test-1");
+    check(pending.has_value() && !pending->revoked, "the first click does not revoke");
+    const auto revoked = send(target, http::verb::post, "/sessions/revoke",
+                              "id=sess-test-1&confirm=yes");
+    check(revoked.result() == http::status::see_other, "revoke answers with a redirect");
     const auto after = manager.service()->system().find_session("sess-test-1");
     check(after.has_value() && after->revoked, "the session is revoked");
 
@@ -260,28 +267,39 @@ void test_user_management() {
 
     const auto created = send(target, http::verb::post, "/users/add",
                               "ns=corp&username=bob&password=bob-secret&groups=ops%2Cstaff");
-    check(created.result() == http::status::ok, "create answers");
+    check(created.result() == http::status::see_other, "create answers with a redirect");
     check(store != nullptr && store->find("bob").has_value(), "bob exists");
 
     const auto disabled =
         send(target, http::verb::post, "/users/disable", "ns=corp&username=bob");
-    check(disabled.result() == http::status::ok, "disable answers");
+    check(disabled.result() == http::status::ok &&
+              disabled.body().find("请确认") != std::string::npos,
+          "disable asks for confirmation");
+    check(!store->find("bob")->disabled, "the first disable click does nothing");
+    const auto disabled_confirmed = send(target, http::verb::post, "/users/disable",
+                                         "ns=corp&username=bob&confirm=yes");
+    check(disabled_confirmed.result() == http::status::see_other,
+          "disable answers with a redirect");
     const auto bob = store->find("bob");
     check(bob.has_value() && bob->disabled, "bob is disabled");
 
     const auto enabled =
         send(target, http::verb::post, "/users/enable", "ns=corp&username=bob");
-    check(enabled.result() == http::status::ok, "enable answers");
+    check(enabled.result() == http::status::see_other, "enable answers with a redirect");
     check(!store->find("bob")->disabled, "bob is enabled again");
 
     const auto reset = send(target, http::verb::post, "/users/reset-totp",
-                            "ns=corp&username=bob");
-    check(reset.result() == http::status::ok, "reset-totp answers");
+                            "ns=corp&username=bob&confirm=yes");
+    check(reset.result() == http::status::see_other, "reset-totp answers with a redirect");
 
     const auto missing =
         send(target, http::verb::post, "/users/passwd", "ns=corp&username=nobody&password=x");
-    check(missing.body().find("找不到用户") != std::string::npos,
-          "a missing user is reported", missing.body());
+    check(missing.result() == http::status::see_other, "the missing user is a redirect");
+    const auto location_header = missing[http::field::location];
+    const std::string missing_path(location_header.data(), location_header.size());
+    const auto missing_page = send(target, http::verb::get, missing_path, "");
+    check(missing_page.body().find("找不到用户") != std::string::npos,
+          "a missing user is reported", missing_page.body());
 
     admin.stop();
     worker.join();
@@ -317,6 +335,18 @@ void test_config_editor() {
           "validate reports the mismatch", rejected.body());
     check(read_file(fixture.site) == kSite, "validation does not write the file");
 
+    // Sensitive keys that move files/listeners are refused unless the operator
+    // opted in, even if the resulting TOML is valid.
+    const std::string sensitive = read_file(fixture.main) +
+                                  "\n[audit]\nfile = \"/tmp/evil-audit.log\"\n";
+    const auto blocked = send(target, http::verb::post, "/config/save",
+                              "file=" + url_encode(fixture.main.string()) +
+                                  "&content=" + url_encode(sensitive));
+    check(blocked.body().find("敏感键") != std::string::npos,
+          "sensitive keys are refused", blocked.body());
+    check(read_file(fixture.main).find("evil-audit") == std::string::npos,
+          "a refused sensitive edit does not write");
+
     // A valid edit is written and reloaded.
     const std::string updated =
         "id = \"blog2\"\nmode = \"mixed\"\nnamespace = \"corp\"\n"
@@ -324,9 +354,12 @@ void test_config_editor() {
     const auto saved = send(target, http::verb::post, "/config/save",
                             "file=" + url_encode(fixture.site.string()) +
                                 "&content=" + url_encode(updated));
-    check(saved.result() == http::status::ok, "save answers");
-    check(saved.body().find("已保存并重新加载") != std::string::npos, "save reports the reload",
-          saved.body());
+    check(saved.result() == http::status::see_other, "save answers with a redirect");
+    const auto saved_location = saved[http::field::location];
+    const std::string saved_page_path(saved_location.data(), saved_location.size());
+    const auto saved_page = send(target, http::verb::get, saved_page_path, "");
+    check(saved_page.body().find("已保存并重新加载") != std::string::npos,
+          "save reports the reload", saved_page.body());
     check(read_file(fixture.site) == updated, "the file is replaced");
     check(manager.service()->config().sites.front().id == "blog2",
           "the running service was reloaded");
@@ -340,12 +373,39 @@ void test_config_editor() {
     worker.join();
 }
 
+void test_bearer_token() {
+    Fixture fixture;
+    sha::runtime::Manager manager(fixture.main.string());
+
+    const std::string token = "0123456789abcdef";
+    sha::admin::Server admin(manager, "tcp:127.0.0.1:0", token);
+    const Target target = parse_target(admin.bound());
+    std::thread worker([&] { admin.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    const auto anonymous = send(target, http::verb::get, "/", "");
+    check(anonymous.result() == http::status::unauthorized,
+          "a token-protected console rejects anonymous requests");
+
+    const auto wrong = send(target, http::verb::get, "/", "",
+                            {{"Authorization", "Bearer nope"}});
+    check(wrong.result() == http::status::unauthorized, "a wrong bearer token is rejected");
+
+    const auto ok = send(target, http::verb::get, "/", "",
+                         {{"Authorization", "Bearer " + token}});
+    check(ok.result() == http::status::ok, "the bearer token is accepted");
+
+    admin.stop();
+    worker.join();
+}
+
 }  // namespace
 
 int main() {
     test_pages_and_sessions();
     test_user_management();
     test_config_editor();
+    test_bearer_token();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

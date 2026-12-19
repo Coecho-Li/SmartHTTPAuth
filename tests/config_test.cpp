@@ -986,6 +986,151 @@ default = 10
                  "email_otp without smtp fails at startup");
 }
 
+void test_admin_listener_boundary() {
+    Fixture fixture;
+    const char* kSite = R"toml(
+mode = "mixed"
+namespace = "corp"
+methods = ["password"]
+
+[policy]
+default = 10
+)toml";
+    const char* kBody = R"toml(
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml";
+
+    fixture.write_main(std::string(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "0.0.0.0:9091"
+)toml") + kBody);
+    fixture.write_site("blog", kSite);
+    expect_error(fixture, "admin_allow_remote",
+                 "a non-loopback admin listener is refused by default");
+
+    fixture.write_main(std::string(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "0.0.0.0:9091"
+admin_allow_remote = true
+)toml") + kBody);
+    expect_error(fixture, "admin_token", "a remote admin listener requires a token");
+
+    fixture.write_main(std::string(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "0.0.0.0:9091"
+admin_allow_remote = true
+admin_token = "too-short"
+)toml") + kBody);
+    expect_error(fixture, "at least 16 characters", "a short admin token is refused");
+
+    fixture.write_main(std::string(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "0.0.0.0:9091"
+admin_allow_remote = true
+admin_token = "0123456789abcdef"
+)toml") + kBody);
+    const auto config = fixture.load();
+    check(config.server.admin_token == "0123456789abcdef", "a valid remote admin setup loads");
+    check(!config.server.admin_allow_sensitive_changes,
+          "sensitive console edits stay disabled by default");
+}
+
+void test_forwarding_and_cookie_scope() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "127.0.0.1:9091"
+trust_forwarded_headers = false
+forwarded_for = "first"
+require_forwarded_for = true
+
+[session]
+cookie_scope = "namespace"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    fixture.write_site("blog", kMixedSite);
+    const auto config = fixture.load();
+    check(!config.server.trust_forwarded_headers, "forwarded headers can be distrusted");
+    check(config.server.forwarded_for == sha::config::ForwardedForMode::First,
+          "forwarded_for = first parses");
+    check(config.server.require_forwarded_for, "require_forwarded_for parses");
+    check(config.session.cookie_scope == sha::config::SessionCookieScope::Namespace,
+          "cookie_scope = namespace parses");
+
+    Fixture bad;
+    bad.write_main(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+forwarded_for = "middle"
+
+[session]
+cookie_scope = "global"
+
+[security]
+webauthn_user_verification = "always"
+
+[points]
+password = 5
+
+[namespaces.corp]
+type = "mixed"
+driver = "sqlite"
+dsn = "/tmp/corp.db"
+)toml");
+    bad.write_site("blog", kMixedSite);
+    expect_error(bad, "server.forwarded_for must be one of", "bad forwarded_for is refused");
+    expect_error(bad, "session.cookie_scope must be one of", "bad cookie_scope is refused");
+    expect_error(bad, "webauthn_user_verification must be one of",
+                 "bad user verification mode is refused");
+}
+
+void test_oauth_urls_require_https() {
+    Fixture fixture;
+    fixture.write_main(R"toml(
+[server]
+listen = "unix:/tmp/sha.sock"
+admin_listen = "127.0.0.1:9091"
+public_url = "https://auth.example.com"
+
+[oauth.providers.corp]
+issuer = "https://idp.example.com"
+authorize_url = "http://idp.example.com/authorize"
+token_url = "http://idp.example.com/token"
+userinfo_url = "http://idp.example.com/userinfo"
+client_id = "abc"
+client_secret_env = "CORP_SECRET"
+points = 8
+
+[namespaces.sso]
+type = "external"
+provider = "corp"
+)toml");
+    fixture.write_site("portal", R"toml(
+mode = "external_oauth"
+namespace = "sso"
+match = "email_verified"
+)toml");
+    expect_error(fixture, "must use https", "plain-http OAuth endpoints are refused");
+}
+
 int main() {
     test_valid_config();
     test_system_store_settings();
@@ -1020,6 +1165,9 @@ int main() {
     test_smtp_from_must_be_bare();
     test_email_otp_requires_smtp();
     test_manage_path_must_be_absolute();
+    test_admin_listener_boundary();
+    test_forwarding_and_cookie_scope();
+    test_oauth_urls_require_https();
     test_empty_sites_dir();
     test_parse_error_location();
 
