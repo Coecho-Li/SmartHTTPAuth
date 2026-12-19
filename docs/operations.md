@@ -34,7 +34,9 @@ curl -s http://127.0.0.1:9091/metrics
 ```
 
 管理端（默认 `127.0.0.1:9091`）提供总览、会话、用户、审计、配置编辑和
-`/metrics`。它按设计**没有鉴权**，只应通过本机或 SSH 隧道访问。
+`/metrics`。未配置 `admin_token` 时它只接受本机连接，应通过本机或 SSH
+隧道访问；监听非回环地址会拒绝启动，除非同时设置
+`admin_allow_remote = true` 与 `admin_token`。
 
 ## 3. 配置变更与热重载
 
@@ -50,8 +52,8 @@ SQL 用户库的修改实时生效。CSV/TXT 用户文件在每次认证时按 m
 三种变更方式：
 
 1. 直接编辑文件后重启：最可靠，但会中断正在处理的请求；
-2. 管理端 “配置”页编辑：先校验，成功后原子写入并自动重载；写入失败或
-   重载失败时旧配置继续运行；
+2. 管理端 “配置”页编辑：先校验，成功后原子写入并自动重载；写入前保留
+   `.bak`，重载失败会恢复旧文件并再次加载；
 3. 手工校验后调用重载接口：
 
 ```sh
@@ -251,7 +253,7 @@ Prometheus 指标是进程内计数，多实例需要在抓取端汇总。常用
 | TOTP 总是不对 | 检查服务器时间同步（NTP）；TOTP 允许 ±1 个 30 秒窗口 |
 | OAuth 回调 `redirect_uri` 不匹配 | `server.public_url` 必须与 provider 注册值逐字节一致 |
 | ticket 模式 401 | 检查 njs 版本、`policy/<site>.json` 是否导出、nginx 与服务的 `ticket.key` 是否一致 |
-| 管理端打不开 | 确认 `admin_listen` 非空且只监听 loopback；非 loopback 启动时会警告并写审计 |
+| 管理端打不开 | 确认 `admin_listen` 非空；无 token 时只接受回环连接，非回环监听必须配置 `admin_token` 与 `admin_allow_remote` |
 
 排障时优先看 `journalctl` 中的 `request_id` 与审计记录，再用
 `X-Request-Id` 关联代理日志。

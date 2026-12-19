@@ -429,6 +429,15 @@ void check_user_presence(const AuthData& auth) {
     }
 }
 
+// With `user_verification = "required"` the browser is asked for a
+// PIN/biometric check; the flag inside the signed authenticator data is the
+// part an attacker cannot lie about, so enforce it here as well.
+void check_user_verification(const AuthData& auth, bool required) {
+    if (required && !auth.user_verified) {
+        throw Error("the authenticator did not verify the user");
+    }
+}
+
 json::Value credential_descriptor_json(const CredentialDescriptor& credential) {
     json::Value descriptor = json::Value::object();
     descriptor.set("type", json::Value("public-key"));
@@ -535,7 +544,8 @@ std::string registration_options_json(const RegistrationOptions& options) {
     json::Value selection = json::Value::object();
     selection.set("residentKey", json::Value("preferred"));
     selection.set("requireResidentKey", json::Value(false));
-    selection.set("userVerification", json::Value("preferred"));
+    selection.set("userVerification",
+                  json::Value(options.require_user_verification ? "required" : "preferred"));
     public_key.set("authenticatorSelection", std::move(selection));
 
     if (!options.exclude.empty()) {
@@ -556,7 +566,8 @@ std::string assertion_options_json(const AssertionOptions& options) {
     public_key.set("challenge", json::Value(options.challenge));
     public_key.set("rpId", json::Value(options.rp_id));
     public_key.set("timeout", json::Value(300000.0));
-    public_key.set("userVerification", json::Value("preferred"));
+    public_key.set("userVerification",
+                   json::Value(options.require_user_verification ? "required" : "preferred"));
 
     json::Value allow = json::Value::array();
     for (const CredentialDescriptor& credential : options.allow) {
@@ -572,7 +583,7 @@ std::string assertion_options_json(const AssertionOptions& options) {
 Registration verify_registration(std::string_view response_json,
                                  std::string_view challenge_b64,
                                  const std::vector<std::string>& origins,
-                                 std::string_view rp_id) {
+                                 std::string_view rp_id, bool require_user_verification) {
     const json::Value document = parse_json(response_json, "WebAuthn response");
     if (!document.is_object()) {
         throw Error("WebAuthn response is not an object");
@@ -623,6 +634,7 @@ Registration verify_registration(std::string_view response_json,
     const AuthData auth = parse_auth_data(auth_data_item->bytes);
     check_rp_id(auth, rp_id);
     check_user_presence(auth);
+    check_user_verification(auth, require_user_verification);
     if (!auth.attested) {
         throw Error("registration did not include a credential");
     }
@@ -657,7 +669,8 @@ Assertion verify_assertion(std::string_view response_json,
                            std::string_view rp_id,
                            std::string_view public_key_b64,
                            std::int64_t stored_sign_count,
-                           std::string_view user_handle_b64) {
+                           std::string_view user_handle_b64,
+                           bool require_user_verification) {
     const json::Value document = parse_json(response_json, "WebAuthn response");
     if (!document.is_object()) {
         throw Error("WebAuthn response is not an object");
@@ -686,6 +699,7 @@ Assertion verify_assertion(std::string_view response_json,
     const AuthData auth = parse_auth_data(auth_raw);
     check_rp_id(auth, rp_id);
     check_user_presence(auth);
+    check_user_verification(auth, require_user_verification);
 
     const std::string signature =
         decode_base64(require_string(*response, "signature", "signature"));

@@ -20,17 +20,19 @@ can make the service believe a given identity.
 | Browser | Untrusted. Every cookie, form and callback parameter is attacker-controlled |
 | OAuth provider | Trusted over TLS with explicit endpoint URLs; no OIDC discovery |
 | System/user stores | Hold sessions, audit and MFA state; grant least privilege |
-| Admin console (`127.0.0.1:9091`) | **Unauthenticated** by design; trusts whoever can reach loopback |
+| Admin console (`127.0.0.1:9091`) | **Unauthenticated** by default; trusts whoever can reach loopback. A non-loopback listener requires a Bearer token |
 
 Consequences:
 
-- The client IP is the **first** value of `X-Forwarded-For`. The proxy must set
-  `proxy_set_header X-Forwarded-For $remote_addr;` to overwrite it. If a proxy
-  preserves a client-supplied value, an attacker can spoof the IP and bypass
-  login rate limiting.
-- Site resolution uses `X-Auth-Site`, then the site's own listener, then
+- The client IP is the **last** value of `X-Forwarded-For` by default, which
+  suits proxies that append (`$proxy_add_x_forwarded_for`). The examples
+  overwrite the header with `proxy_set_header X-Forwarded-For $remote_addr;`.
+  With a single value, `first` and `last` are identical; configure
+  `[server] forwarded_for = "first" | "last"` to match the proxy. Set
+  `trust_forwarded_headers = false` when the service is reachable directly.
+- Site resolution uses the site's own listener, then `X-Auth-Site`, then
   `Host`. On a shared socket, `X-Auth-Site` must be written by the proxy, never
-  supplied by the browser.
+  supplied by the browser; a value that disagrees with `Host` is rejected.
 - The cookie `Secure` attribute depends on `X-Forwarded-Proto: https`. Without
   that header, session cookies lose `Secure`.
 - WebAuthn RP ID comes from the normalized `Host`; origin comes from
@@ -153,12 +155,14 @@ at least enable TLS, rate limiting and access logs.
 ## 4. Admin console hardening
 
 The console (`server.admin_listen`, default `127.0.0.1:9091`) offers sessions,
-users, audit, metrics, config editing and reload, and has **no login** by
-design. Anyone who can connect can change configuration, create users and
-revoke sessions. Therefore:
+users, audit, metrics, config editing and reload. It is designed around
+"whoever can reach loopback is trusted"; a non-loopback listener requires a
+Bearer token (otherwise startup fails). Therefore:
 
-1. **Listen on loopback only.** A non-loopback bind logs a warning and an audit
-   event at startup, but the service still starts; do not rely on the warning.
+1. **Prefer loopback only.** To expose it, set `admin_allow_remote = true` and a
+   token of at least 16 characters (`admin_token`), and put TLS/a firewall in
+   front. Without a token the service refuses to start instead of warning and
+   continuing.
 2. **Do not publish it to the internet or outside the container.** The Docker
    example publishes it only on host `127.0.0.1`.
 3. Reach it remotely through an SSH tunnel instead of changing the bind
@@ -169,14 +173,17 @@ revoke sessions. Therefore:
    ```
 
 4. Add a second layer with systemd `IPAddressAllow=localhost` (or a firewall).
-5. Write operations require POST and an `Origin` matching `Host`; that only
-   blocks cross-site forms in a local browser, it is not authentication.
+5. In the default tokenless loopback mode, write operations require POST and
+   an `Origin` matching `Host`; that only blocks cross-site forms in a local
+   browser, it is not authentication.
 6. Responses carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
    `Referrer-Policy: no-referrer` and a strict CSP. Do not strip these headers
    in the proxy.
-7. Config saves validate, write atomically and reload. On failure the old
-   config keeps running; but anyone who can reach the console can change
-   config, so access control must happen at the network layer.
+7. Config saves validate, back up, write atomically and reload; a failed
+   reload restores `.bak` and reloads it. Keys that move files or change
+   listeners/DSNs are refused unless `admin_allow_sensitive_changes = true`.
+   Anyone who can reach the console still has config-level power, so access
+   control must happen at the network layer.
 8. If you do not need the console, set `admin_listen = ""` and restart: config
    editing, metrics and the session page go away, and the CLI still works.
 
@@ -388,7 +395,7 @@ Confirm before go-live:
 - [ ] `/etc/smart-http-auth` is `0750`, `secrets.env` is `0600`;
 - [ ] `<data_dir>` is `0700`, the four keys are `0600`, and none live in the
       config directory or a repository;
-- [ ] `admin_listen` is loopback or empty; remote access uses an SSH tunnel;
+- [ ] `admin_listen` is loopback or empty; remote access uses an SSH tunnel, or a non-loopback listener with `admin_token` behind TLS;
 - [ ] The proxy overwrites `X-Forwarded-For`, `X-Forwarded-Proto`, `Host` and
       `X-Auth-Site`, and never passes client values through;
 - [ ] Only `/_auth` and `/auth/*` are proxied; business traffic bypasses this

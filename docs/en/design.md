@@ -381,7 +381,16 @@ password_env = "SHA_SMTP_PASSWORD"
 
 - Server-side sessions are the only implemented model: the cookie holds only a random ID, the session lives in the primary database, with an in-process LRU cache.
 - The designed `stateless` / `hybrid` backends are not implemented; configuring them fails at startup instead of silently falling back to server-side sessions.
-- Cookie: `sha_<sso_group>` (named per site when ungrouped), `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`.
+- Cookie: `sha_<site id>` by default (one cookie per site); `sha_<sso_group>`
+  when an SSO group is declared, and `[session] cookie_scope = "namespace"`
+  restores namespace-wide sharing. Attributes `HttpOnly`, `Secure`,
+  `SameSite=Lax`, `Path=/`.
+- A session is valid only for the site that issued it unless an explicit
+  `sso_group` or `cookie_scope = "namespace"` enables sharing; the target site
+  still re-evaluates its own thresholds.
+- Upgrade note: sessions issued before the upgrade carry no site id; under the
+  new default (`site` scope) they are treated as a mismatch and users sign in
+  once more. Set `cookie_scope = "namespace"` temporarily to keep them.
 
 ### 8.2 Durations
 
@@ -464,15 +473,26 @@ freshness = "24h"    # factor freshness cap; step up again after it expires
 
 ### 11.1 Admin console
 
-- Defaults to `127.0.0.1:9091`, no authentication.
+- Defaults to `127.0.0.1:9091`; a non-loopback listener requires
+  `admin_allow_remote = true` and an `admin_token` (Bearer authentication).
 - Features: user CRUD, password/TOTP reset, session viewing/kicking, OAuth bindings, audit viewing, raw configuration editing.
 - Pages: overview (sites/active session count/reload), sessions (list/kick), users (add/delete/change password/disable/enable/reset TOTP),
   audit (last 200 entries), configuration (list the main configuration and `sites.d/*.toml`, raw editing).
-- Configuration editing: raw TOML → load and validate the whole set in a sandbox directory (including duplicate checks across sibling site files) → atomic write (preserving permissions) →
-  hot reload; a failed validation writes nothing, and if the reload fails the old configuration keeps running with the error reported on the page. Only the main configuration and `sites.d/*.toml` may be edited.
+- Mutating actions answer with 303 (PRG), so refreshing the result cannot
+  repeat them; kicking a session, disabling a user and resetting TOTP ask for
+  confirmation.
+- Configuration editing: raw TOML → load and validate the whole set in a sandbox directory (including duplicate checks across sibling site files) → back up → atomic write (preserving permissions) →
+  hot reload; a failed validation writes nothing, and if the reload fails the
+  previous file is restored and reloaded so disk and runtime stay in sync. Only
+  the main configuration and `sites.d/*.toml` may be edited; keys that move
+  data/log files or change listeners/DSNs are refused unless
+  `admin_allow_sensitive_changes = true`.
 - Hot reload: replaces the running service (configuration, namespace connections; in-memory rate-limit counters are dropped with the old instance, database counters survive); sessions/audit in the system database are unaffected;
   changes to `listen` / `admin_listen` require a process restart.
-- Security measures: bind to localhost only and validate the Host header; a POST carrying an `Origin` header must match `Host` (blocking cross-site forms from a local browser), and responses set `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and a strict CSP; if configured for a non-loopback address, print a prominent warning at startup and write an audit entry.
+- Security measures: without a token, only loopback peers and loopback `Host`
+  names are accepted; a POST carrying an `Origin` header must match `Host`
+  (blocking cross-site forms from a local browser), and responses set
+  `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and a strict CSP.
 
 ### 11.2 CLI
 

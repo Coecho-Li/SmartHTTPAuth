@@ -443,7 +443,7 @@ void test_login_flow() {
     check(login.status == sha::auth::ExternalLoginResult::Status::Ok, "login completes",
           login.detail);
     check(login.site_id == "portal", "the site comes from the sealed state");
-    check(login.cookie_name == "sha_sso", "the session cookie uses the namespace");
+    check(login.cookie_name == "sha_portal", "the session cookie defaults to the site id");
     check(login.redirect == "/deep/page?x=1", "the return path survives");
     check(provider.token_requests == 1, "the token endpoint is called once");
     check(provider.userinfo_requests == 1, "the userinfo endpoint is called once");
@@ -611,11 +611,11 @@ void test_http_routes() {
           std::to_string(callback.result_int()));
     check(header_value(callback, http::field::location) == "/deep",
           "the return path is preserved");
-    const std::string session_cookie = cookie_named(callback, "sha_sso");
+    const std::string session_cookie = cookie_named(callback, "sha_portal");
     check(!session_cookie.empty(), "the callback sets the session cookie");
 
     const auto check_response = http_get(
-        address, "/_auth", "portal.example.com", "sha_sso=" + session_cookie);
+        address, "/_auth", "portal.example.com", "sha_portal=" + session_cookie);
     check(check_response.result() == http::status::ok, "the issued session authorizes",
           std::to_string(check_response.result_int()));
     check(header_value(check_response, http::field::content_type).empty() ||

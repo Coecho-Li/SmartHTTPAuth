@@ -326,10 +326,19 @@ void test_login_flow() {
                                 {{"Host", "blog.example"}, {"X-Original-URI", "/private"}});
     check(anonymous.result() == http::status::unauthorized, "anonymous request needs login");
 
-    // Logout revokes the session.
-    const auto logout = send(target, http::verb::get, "/auth/logout?rd=%2F", "",
-                             {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
-    check(logout.result() == http::status::found, "logout redirects");
+    // Logout is a POST with a CSRF token; a bare GET only shows a confirmation
+    // page so a link or image cannot sign the user out.
+    const auto logout_page =
+        send(target, http::verb::get, "/auth/logout?rd=%2F", "",
+             {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
+    check(logout_page.result() == http::status::ok, "logout GET shows a confirmation");
+    check(logout_page.body().find("name=\"csrf\"") != std::string::npos,
+          "the logout form carries a token");
+    const auto logout = send(target, http::verb::post, "/auth/logout",
+                             "csrf=" + csrf + "&rd=%2F",
+                             {{"Host", "blog.example"},
+                              {"Cookie", "sha_corp=" + session + "; sha_csrf=" + csrf}});
+    check(logout.result() == http::status::see_other, "logout redirects");
     check(set_cookie_value(logout, "sha_corp").empty(), "logout clears the cookie");
     check(header(logout, http::field::set_cookie).find("Domain=.example.com") !=
               std::string::npos,
@@ -462,8 +471,10 @@ void test_ticket_mode() {
                             {"Cookie", "sha_corp=" + session}});
     check(auth.result() == http::status::ok, "session still authorizes /_auth");
 
-    const auto logout = send(target, http::verb::get, "/auth/logout?rd=%2F", "",
-                             {{"Host", "blog.example"}, {"Cookie", "sha_corp=" + session}});
+    const auto logout = send(target, http::verb::post, "/auth/logout",
+                             "csrf=" + csrf + "&rd=%2F",
+                             {{"Host", "blog.example"},
+                              {"Cookie", "sha_corp=" + session + "; sha_csrf=" + csrf}});
     check(has_cookie(logout, "sha_corp_t"), "logout clears the ticket cookie");
     check(cookie_named(logout, "sha_corp_t").empty(), "the ticket cookie value is empty");
 
@@ -618,6 +629,57 @@ void test_basic_mode() {
     worker.join();
 }
 
+void test_forwarded_and_site_headers() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    sha::config::Site sibling = config.sites.front();
+    sibling.id = "www";
+    sibling.hosts = {"www.example"};
+    sibling.sso_group.reset();
+    config.sites.push_back(sibling);
+    config.server.require_forwarded_for = true;
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    sha::runtime::Manager manager(service);
+    sha::server::Server server(manager);
+    const Target target = parse_target(server.bound().front());
+
+    std::thread worker([&] { server.run(); });
+    std::this_thread::sleep_for(100ms);
+
+    // A health probe must keep working without proxy headers.
+    const auto health = send(target, http::verb::get, "/auth/health", "");
+    check(health.result() == http::status::ok, "health needs no forwarded header");
+
+    // Without X-Forwarded-For the peer is the socket address ("unix" in
+    // production), so one bucket would serve every client; sites can require it.
+    const auto missing = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                              {{"Host", "blog.example"}});
+    check(missing.result() == http::status::bad_request,
+          "require_forwarded_for rejects requests without the header");
+
+    const auto page = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                           {{"Host", "blog.example"}, {"X-Forwarded-For", "10.0.0.1"}});
+    check(page.result() == http::status::ok, "the header satisfies require_forwarded_for");
+
+    // X-Auth-Site may only select a site consistent with Host.
+    const auto mismatch = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                               {{"Host", "blog.example"},
+                                {"X-Forwarded-For", "10.0.0.1"},
+                                {"X-Auth-Site", "www"}});
+    check(mismatch.result() == http::status::not_found,
+          "X-Auth-Site disagreeing with Host is rejected");
+
+    const auto matched = send(target, http::verb::get, "/auth/login?rd=%2F", "",
+                              {{"Host", "blog.example"},
+                               {"X-Forwarded-For", "10.0.0.1"},
+                               {"X-Auth-Site", "blog"}});
+    check(matched.result() == http::status::ok, "matching X-Auth-Site is accepted");
+
+    server.stop();
+    worker.join();
+}
+
 }  // namespace
 
 void test_password_reset_pages() {
@@ -676,6 +738,7 @@ int main() {
     test_manage_page();
     test_ticket_mode();
     test_password_reset_pages();
+    test_forwarded_and_site_headers();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);

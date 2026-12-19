@@ -98,8 +98,9 @@ POST /auth/recovery       recovery code
 GET  /auth/oauth/:id      redirect to provider
 GET  /auth/callback/:id   callback, exchange token, create session
 GET  /auth/step-up        step up factors
-POST /auth/logout         delete session, clear Cookie
 GET  /auth/manage         site self-service page (path threshold configured by the operator)
+GET  /auth/logout         confirmation page (POST with a CSRF token signs out)
+POST /auth/logout         delete session, clear Cookie
 ```
 
 ### 4.3 external OAuth
@@ -322,7 +323,9 @@ Implementation: `src/policy.cpp`; rule paths and request paths share the same fu
 
 ### 8.1 Cookie
 
-- Name: `sha_<sso_group>`; `sha_<site>` when there is no SSO group.
+- Name: `sha_<site id>` by default (one cookie per site); `sha_<sso_group>`
+  when an SSO group is declared. `[session] cookie_scope = "namespace"`
+  restores namespace-wide sharing.
 - Value: base64url of a 32-byte random ID; it carries no identity information (except in ticket mode).
 - Attributes: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`; `Domain` is added under SSO.
 - Expiration: decided server-side; the Cookie `Max-Age` is set to the absolute cap.

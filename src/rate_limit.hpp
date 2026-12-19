@@ -29,6 +29,14 @@ class RateLimiter {
 
     virtual void reset(std::string_view key) = 0;
 
+    // Seconds until the key is unlocked, or 0 when it is not blocked. Used for
+    // the Retry-After header so clients back off instead of retrying.
+    virtual std::int64_t retry_after(std::string_view key, std::int64_t now) const {
+        (void)key;
+        (void)now;
+        return 0;
+    }
+
     // Drops windows that ended before `now`.
     virtual std::size_t purge(std::int64_t now) = 0;
 };
@@ -41,6 +49,7 @@ class MemoryRateLimiter final : public RateLimiter {
     bool blocked(std::string_view key, std::int64_t now) const override;
     bool record_failure(std::string_view key, std::int64_t now) override;
     void reset(std::string_view key) override;
+    std::int64_t retry_after(std::string_view key, std::int64_t now) const override;
     std::size_t purge(std::int64_t now) override;
 
    private:
@@ -65,6 +74,7 @@ class DatabaseRateLimiter final : public RateLimiter {
     bool blocked(std::string_view key, std::int64_t now) const override;
     bool record_failure(std::string_view key, std::int64_t now) override;
     void reset(std::string_view key) override;
+    std::int64_t retry_after(std::string_view key, std::int64_t now) const override;
     std::size_t purge(std::int64_t now) override;
 
    private:

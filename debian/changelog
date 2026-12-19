@@ -1,3 +1,16 @@
+smart-http-auth (0.1.2) trixie; urgency=medium
+
+  * Security hardening across auth, admin and proxy handling:
+    - Strict redirect validation, CSRF origin checks and hashed CSRF cookies.
+    - Site-bound sessions by default (opt-in namespace cookie scope).
+    - Configurable forwarded-header trust and X-Forwarded-For parsing.
+    - Hardened admin console: loopback/token boundary, sensitive-key guard,
+      backup and rollback on failed reload, PRG and confirmations.
+    - Async password-reset mail, per-account login rate limiting, MFA rebind
+      step-up, WebAuthn user-verification option, MySQL TLS options.
+
+ -- Jianyin Li <lixiaotumail@163.com>  Sun, 20 Dec 2026 12:00:00 +0800
+
 smart-http-auth (0.1.1) trixie; urgency=medium
 
   * Restart the service on upgrade when it was running before, and skip the

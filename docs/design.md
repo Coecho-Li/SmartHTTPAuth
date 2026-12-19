@@ -99,10 +99,16 @@ ticket 模式下 nginx 验签并比对 `policy.json`，不调用本服务。
 
 ### 3.4 管理端
 
-- 独立 TCP：默认 `127.0.0.1:9091`。
-- **不做鉴权**（按需求），只允许本机访问；如经 nginx 暴露到公网，风险由部署方承担。
+- 独立 TCP：默认 `127.0.0.1:9091`，可设为空关闭。
+- 边界是回环地址：监听非回环地址必须同时设置 `admin_allow_remote = true`
+  与至少 16 字符的 `admin_token`，否则启动失败；带 token 时所有请求需
+  `Authorization: Bearer ...`。
+- 无 token 时还要求连接来自回环地址、`Host` 为回环名，防止本机浏览器里
+  的 DNS rebinding。
 - 提供配置编辑、用户管理、会话管理、绑定管理、审计查看。
-- 应用内“超级用户”权限，不是系统 root。
+- 应用内“超级用户”权限，不是系统 root。会改变文件落点/监听地址/DSN 的
+  配置键默认拒绝编辑（`admin_allow_sensitive_changes = true` 才放开），
+  避免管理端变成“以服务用户身份写文件”。
 
 ### 3.5 高可用
 
@@ -338,7 +344,9 @@ columns = { username = "login", password = "hash", groups = "roles", disabled = 
 - TXT 采用 htpasswd 风格：`username:hash[:group1,group2]`。
 - 单用户模式仅 `basic`，凭据写在配置里。
 - SQL 命名空间支持热加载用户数据；CSV/TXT 按 mtime + 文件大小重载，避免同一秒内的编辑被时间戳精度漏掉。
-- MySQL DSN：`mysql://user:password@host:3306/database`。
+- MySQL DSN：`mysql://user:password@host:3306/database[?sslmode=require]`；
+  `sslmode` 支持 `disable` / `prefer` / `require` / `verify-ca` /
+  `verify-full`，`verify-*` 才校验服务器证书链。
 - PostgreSQL DSN：`postgres://user:password@host:5432/database?schema=auth&sslmode=require`。
   `schema` 会先按 `[A-Za-z_][A-Za-z0-9_]{0,62}` 校验再引用，作为连接的 `search_path`；
   `create_schema=1` 时启动会执行 `CREATE SCHEMA IF NOT EXISTS`。所有值都通过参数绑定，
@@ -378,7 +386,14 @@ password_env = "SHA_SMTP_PASSWORD"
 
 - 当前只实现服务端会话：Cookie 只存随机 ID，会话存主库，进程内 LRU 缓存。
 - 设计中的 `stateless` / `hybrid` 后端尚未实现；配置成这两个值会启动失败，而不是静默退回服务端会话。
-- Cookie：`sha_<sso_group>`（未分组时按站点命名），`HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`。
+- Cookie：默认 `sha_<site id>`（每站独立）；声明 `sso_group` 时用
+  `sha_<sso_group>`，`[session] cookie_scope = "namespace"` 可恢复同命名空间
+  共享的历史行为。属性 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`。
+- 会话只对签发它的站点有效；`sso_group` 或 `cookie_scope = "namespace"`
+  显式开启共享时，其他站点仍会按自己的路径阈值重新评估积分。
+- 升级说明：旧版本签发的会话行没有记录站点 id，在新默认（`site` 作用域）
+  下会被判为不匹配，用户需要重新登录一次；如需保留旧会话可临时使用
+  `cookie_scope = "namespace"`。
 
 ### 8.2 时长
 
@@ -392,7 +407,8 @@ password_env = "SHA_SMTP_PASSWORD"
 
 ### 8.3 SSO
 
-- 站点声明同名 `sso_group` 才共享 Cookie；未声明/留空则独立。
+- 站点声明同名 `sso_group` 才共享 Cookie；未声明/留空则独立。需要保持旧版
+  “同命名空间共享 Cookie”的行为时设置 `[session] cookie_scope = "namespace"`。
 - 同组站点必须属于同一命名空间，否则启动失败。
 - 组域名在全局配置中声明，Cookie 会带上对应的 `Domain` 属性，从而在子域间共享；`ticket` 模式的续签 Cookie 同样保留该属性：
 
@@ -459,15 +475,22 @@ freshness = "24h"    # 因子新鲜度上限；超时后需重新 step-up
 
 ### 11.1 管理端
 
-- 默认 `127.0.0.1:9091`，无鉴权。
+- 默认 `127.0.0.1:9091`；非回环监听需要 `admin_allow_remote = true` 与
+  `admin_token`（Bearer 鉴权）。
 - 功能：用户增删改查、重置密码/TOTP、会话查看/踢除、OAuth 绑定、审计查看、配置原文编辑。
 - 页面：总览（站点/活跃会话数/重新加载）、会话（列出/踢出）、用户（增删改密/禁用/启用/重置 TOTP）、
   审计（最近 200 条）、配置（列出主配置与 `sites.d/*.toml`，原文编辑）。
+- 写操作使用 303 跳转（PRG），刷新结果页不会重复执行；踢会话、禁用用户、
+  重置 TOTP 需二次确认。
 - 配置编辑：原始 TOML → 沙箱目录中整份加载校验（含兄弟站点文件的重复检查）→ 原子写（保留权限）→
-  热加载；校验失败不写，重新加载失败时旧配置继续运行并在页面上报错。只允许编辑主配置和 `sites.d/*.toml`。
+  热加载；校验失败不写，重新加载失败时从 `.bak` 恢复并再次加载，保证磁盘与运行配置一致。
+  只允许编辑主配置和 `sites.d/*.toml`；`audit.file`、`data_dir`、`listen`、DSN
+  等敏感键默认拒绝，需 `admin_allow_sensitive_changes = true`。
 - 热加载：替换运行中的服务（配置、命名空间连接；内存限速计数随旧实例丢弃，数据库限速计数保留），会话/审计在系统库中不受影响；
   `listen` / `admin_listen` 的改动需要重启进程。
-- 安全措施：仅绑定本机、Host 头校验；POST 带 `Origin` 时必须与 `Host` 同源（阻断本机浏览器里的跨站表单），响应带 `X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer` 与严格 CSP；若配置为非 loopback，启动时打印显著警告并写审计。
+- 安全措施：无 token 时仅接受回环连接与回环 `Host`；POST 带 `Origin` 时必须与 `Host` 同源
+  （阻断本机浏览器里的跨站表单），响应带 `X-Frame-Options: DENY`、`nosniff`、
+  `Referrer-Policy: no-referrer` 与严格 CSP。
 
 ### 11.2 CLI
 

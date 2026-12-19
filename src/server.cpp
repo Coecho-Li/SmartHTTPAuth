@@ -199,12 +199,75 @@ std::optional<std::string> cookie_value(std::string_view header, std::string_vie
 }
 
 // `rd` must be a local path so the login form cannot bounce to other origins.
+// Only printable, non-control ASCII is accepted: a CR/LF or TAB here would let
+// a caller inject response headers (or, for browsers that strip TAB, turn
+// "/\t/evil" into a protocol-relative URL).
 std::string safe_redirect(std::string_view rd) {
-    if (rd.size() >= 1 && rd.front() == '/' && !(rd.size() >= 2 && rd[1] == '/') &&
-        !(rd.size() >= 2 && rd[1] == '\\')) {
-        return std::string(rd);
+    constexpr std::size_t kMaxRedirect = 2048;
+    if (rd.empty() || rd.size() > kMaxRedirect) {
+        return "/";
     }
-    return "/";
+    if (rd.front() != '/') {
+        return "/";
+    }
+    if (rd.size() >= 2 && (rd[1] == '/' || rd[1] == '\\')) {
+        return "/";
+    }
+    std::size_t depth = 0;
+    std::size_t start = 1;
+    for (std::size_t i = 0; i <= rd.size(); ++i) {
+        const bool end = i == rd.size() || rd[i] == '/';
+        if (!end) {
+            const char c = rd[i];
+            if (c < 0x21 || c == 0x7f || c == '\\') {
+                return "/";
+            }
+            continue;
+        }
+        const std::string_view segment = rd.substr(start, i - start);
+        if (segment == "..") {
+            if (depth == 0) {
+                return "/";
+            }
+            --depth;
+        } else if (!segment.empty() && segment != ".") {
+            ++depth;
+        }
+        start = i + 1;
+    }
+    return std::string(rd);
+}
+
+// A Location value is written verbatim by the serializer, so refuse anything
+// that could terminate the header block.
+bool header_value_is_safe(std::string_view value) {
+    if (value.size() > 4096) {
+        return false;
+    }
+    for (const char c : value) {
+        if (c < 0x21 || c == 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// X-Original-URI comes from the proxy and is used for policy matching. Accept
+// only a bounded absolute path: a bare "//host" or a control character would
+// otherwise reach the normalizer / logs.
+bool valid_original_uri(std::string_view uri) {
+    if (uri.empty() || uri.size() > 8192 || uri.front() != '/') {
+        return false;
+    }
+    if (uri.size() >= 2 && uri[1] == '/') {
+        return false;
+    }
+    for (const char c : uri) {
+        if (c < 0x20 || c == 0x7f) {
+            return false;
+        }
+    }
+    return true;
 }
 
 http::response<http::string_body> make_response(http::status status, unsigned int version,
@@ -220,11 +283,22 @@ http::response<http::string_body> make_response(http::status status, unsigned in
 }
 
 http::response<http::string_body> redirect_response(std::string location, unsigned int version) {
+    if (!header_value_is_safe(location)) {
+        location = "/";
+    }
     http::response<http::string_body> response{http::status::found, version};
     response.set(http::field::location, std::move(location));
     response.set(http::field::server, "smart-http-auth");
     response.body() = "redirecting";
     response.prepare_payload();
+    return response;
+}
+
+// 303 keeps the browser on a GET after a POST, so reloading the result page
+// cannot repeat a state change.
+http::response<http::string_body> see_other(std::string location, unsigned int version) {
+    auto response = redirect_response(std::move(location), version);
+    response.result(http::status::see_other);
     return response;
 }
 
@@ -254,7 +328,7 @@ std::string cookie_header(std::string_view name, std::string_view value, std::st
     return cookie;
 }
 
-bool request_is_secure(const http::request<http::string_body>& request) {
+bool forwarded_proto_is_https(const http::request<http::string_body>& request) {
     std::string proto = std::string(request["X-Forwarded-Proto"]);
     const std::size_t comma = proto.find(',');
     if (comma != std::string::npos) {
@@ -310,14 +384,12 @@ UrlParts parse_url(std::string_view url) {
     return parts;
 }
 
-// Host and origin the browser sees. `X-Forwarded-*` wins because the service
-// itself always listens on a plain socket behind nginx.
+// Host the browser sees. Only the Host header is trusted: nginx derives it from
+// $host, while X-Forwarded-Host is passed through from the client by default,
+// which would let a caller pick the WebAuthn origin.
 std::string request_host(const http::request<http::string_body>& request,
                          std::string_view public_url) {
-    std::string host = first_header_value(request["X-Forwarded-Host"]);
-    if (host.empty()) {
-        host = first_header_value(request[http::field::host]);
-    }
+    std::string host = first_header_value(request[http::field::host]);
     if (host.empty()) {
         host = parse_url(public_url).host;
     }
@@ -1040,6 +1112,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (info.path == "/auth/health") {
             return make_response(http::status::ok, version, "ok", "text/plain; charset=utf-8");
         }
+
+        // Without a trusted client address every unix-socket request shares
+        // one rate-limit bucket ("unix"), so one attacker can lock out all
+        // users. Sites that sit behind a proxy can require the header.
+        if (service_->config().server.trust_forwarded_headers &&
+            service_->config().server.require_forwarded_for &&
+            std::string(request["X-Forwarded-For"]).empty()) {
+            return make_response(http::status::bad_request, version,
+                                 "X-Forwarded-For is required", "text/plain; charset=utf-8");
+        }
         if (info.path == "/auth/oauth/start") {
             if (request.method() != http::verb::get) {
                 return make_response(http::status::method_not_allowed, version,
@@ -1153,7 +1235,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                  "text/plain; charset=utf-8");
         }
         if (info.path == "/auth/logout") {
-            return logout(site, request, info.query, version);
+            if (request.method() == http::verb::get) {
+                return logout_page(site, request, info.query, version);
+            }
+            if (request.method() == http::verb::post) {
+                return logout(site, request, context, version);
+            }
+            return make_response(http::status::method_not_allowed, version, "method not allowed",
+                                 "text/plain; charset=utf-8");
         }
         if (info.path == "/_auth" || info.path == "/auth/check") {
             if (site == nullptr) {
@@ -1168,18 +1257,10 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     }
 
     const config::Site* resolve_site(const http::request<http::string_body>& request) {
-        const std::string explicit_site = std::string(request["X-Auth-Site"]);
-        if (!explicit_site.empty()) {
-            for (const config::Site& site : service_->config().sites) {
-                if (site.id == explicit_site) {
-                    return &site;
-                }
-            }
-            return nullptr;
-        }
-
+        const auto& server = service_->config().server;
         // A dedicated socket unambiguously identifies one site, regardless of
-        // the Host header nginx forwards for a unix socket.
+        // the Host header nginx forwards for a unix socket. It also wins over
+        // X-Auth-Site so a caller cannot pick another site on that socket.
         if (!default_site_.empty()) {
             for (const config::Site& site : service_->config().sites) {
                 if (site.id == default_site_) {
@@ -1190,16 +1271,47 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         }
 
         const std::string host = std::string(request[http::field::host]);
-        if (!host.empty()) {
-            return service_->site_for_host(host);
+        const config::Site* by_host = host.empty() ? nullptr : service_->site_for_host(host);
+
+        if (server.trust_forwarded_headers) {
+            const std::string explicit_site = std::string(request["X-Auth-Site"]);
+            if (!explicit_site.empty()) {
+                const config::Site* named = nullptr;
+                for (const config::Site& site : service_->config().sites) {
+                    if (site.id == explicit_site) {
+                        named = &site;
+                        break;
+                    }
+                }
+                if (named == nullptr) {
+                    return nullptr;
+                }
+                // When Host already names a site, both must agree; otherwise a
+                // caller could apply another site's policy to this request.
+                if (by_host != nullptr && by_host != named) {
+                    return nullptr;
+                }
+                return named;
+            }
         }
-        return nullptr;
+        return by_host;
     }
 
-    static std::string client_ip(const http::request<http::string_body>& request,
-                                 std::string_view fallback) {
+    // Only the reverse proxy in front of us may name the client. Which end of
+    // X-Forwarded-For holds the real address depends on the proxy: `$remote_addr`
+    // sends one entry, `$proxy_add_x_forwarded_for` appends, leaving the client's
+    // own header first (spoofable) and the real peer last.
+    std::string client_ip(const http::request<http::string_body>& request,
+                          std::string_view fallback) const {
+        const auto& server = service_->config().server;
+        if (!server.trust_forwarded_headers) {
+            return std::string(fallback);
+        }
         const std::string forwarded = std::string(request["X-Forwarded-For"]);
-        if (!forwarded.empty()) {
+        if (forwarded.empty()) {
+            return std::string(fallback);
+        }
+        if (server.forwarded_for == config::ForwardedForMode::First) {
             const std::size_t comma = forwarded.find(',');
             const std::string first =
                 trim(std::string_view(forwarded).substr(0, comma == std::string::npos
@@ -1208,8 +1320,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (!first.empty()) {
                 return first;
             }
+            return std::string(fallback);
         }
-        return std::string(fallback);
+        const std::size_t comma = forwarded.rfind(',');
+        const std::string last =
+            trim(comma == std::string::npos ? std::string_view(forwarded)
+                                            : std::string_view(forwarded).substr(comma + 1));
+        return last.empty() ? std::string(fallback) : last;
     }
 
     std::string session_cookie(const config::Site& site,
@@ -1221,6 +1338,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const auto value = cookie_value(std::string_view(header.data(), header.size()),
                                         service_->cookie_name(site));
         return value.value_or(std::string{});
+    }
+
+    // Only trust X-Forwarded-Proto when the deployment has a trusted proxy in
+    // front. Otherwise a direct client could claim https and be handed
+    // Secure/__Host- cookies it can never send back.
+    bool request_is_secure(const http::request<http::string_body>& request) const {
+        return service_ != nullptr && service_->config().server.trust_forwarded_headers &&
+               forwarded_proto_is_https(request);
     }
 
     http::response<http::string_body> show_login(const config::Site& site, std::string_view query,
@@ -1244,15 +1369,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
         }
 
-        const std::string csrf = crypto::random_token(16);
+        const std::string csrf = csrf_token(request);
         const bool secure = request_is_secure(request);
         auto response = make_response(http::status::ok, version,
                                       login_page(display_site_id(site), rd, csrf, "",
                                                  site.mode != config::SiteMode::Basic,
                                                  service_->config().smtp.has_value()),
                                       "text/html; charset=utf-8");
-        response.set(http::field::set_cookie,
-                     cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
+        set_csrf_cookie(response, csrf, secure);
         response.set("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
         response.set("X-Frame-Options", "DENY");
@@ -1261,13 +1385,119 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         return response;
     }
 
-    bool csrf_valid(const http::request<http::string_body>& request, const Form& form) const {
+    // CSRF tokens live in a cookie the attacker's origin cannot write: the
+    // `__Host-` prefix pins the cookie to this exact host and forbids a
+    // Domain attribute, so a sibling subdomain cannot plant one. Over plain
+    // HTTP the prefix is unavailable (it requires Secure), hence the plain
+    // fallback name.
+    static std::string csrf_cookie_name(bool secure) {
+        return secure ? "__Host-sha_csrf" : "sha_csrf";
+    }
+
+    static bool valid_csrf_token(std::string_view token) {
+        if (token.size() < 16 || token.size() > 128) {
+            return false;
+        }
+        for (const char c : token) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static std::string read_csrf_cookie(const http::request<http::string_body>& request,
+                                       bool secure) {
         const auto& header = request[http::field::cookie];
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(header.data(), header.size()), "sha_csrf")
-                .value_or(std::string{});
+        const std::string_view view(header.data(), header.size());
+        // On TLS only the `__Host-` cookie is authoritative: a sibling
+        // subdomain can set `sha_csrf` with Domain=.example.com, but cannot
+        // set a `__Host-` cookie.
+        if (secure) {
+            return cookie_value(view, "__Host-sha_csrf").value_or(std::string{});
+        }
+        if (const auto value = cookie_value(view, "sha_csrf")) {
+            return *value;
+        }
+        if (const auto value = cookie_value(view, "__Host-sha_csrf")) {
+            return *value;
+        }
+        return {};
+    }
+
+    // Reuse the token already in the browser instead of minting a new one on
+    // every page load: rotating it made a second tab silently invalidate the
+    // first one's form.
+    std::string csrf_token(const http::request<http::string_body>& request) const {
+        const std::string current = read_csrf_cookie(request, request_is_secure(request));
+        return valid_csrf_token(current) ? current : crypto::random_token(16);
+    }
+
+    void set_csrf_cookie(http::response<http::string_body>& response, std::string_view token,
+                         bool secure) const {
+        response.insert(http::field::set_cookie,
+                        cookie_header(csrf_cookie_name(secure), token, "/", std::nullopt, secure,
+                                      true));
+    }
+
+    // A POST that came from another origin is refused. Browsers always send
+    // Origin on cross-origin POSTs and Sec-Fetch-Site on every request; a
+    // command-line client sends neither, which keeps scripts working.
+    static bool request_origin_ok(const http::request<http::string_body>& request) {
+        const std::string fetch_site(request["Sec-Fetch-Site"]);
+        if (!fetch_site.empty() && fetch_site != "same-origin" && fetch_site != "none") {
+            return false;
+        }
+        const std::string origin(request["Origin"]);
+        if (origin.empty()) {
+            return true;
+        }
+        if (origin == "null") {
+            return false;
+        }
+        const std::size_t scheme = origin.find("://");
+        if (scheme == std::string::npos) {
+            return false;
+        }
+        std::string origin_host = origin.substr(scheme + 3);
+        const std::size_t slash = origin_host.find_first_of("/?#");
+        if (slash != std::string::npos) {
+            origin_host.resize(slash);
+        }
+        std::string host = first_header_value(request[http::field::host]);
+        if (host.empty()) {
+            return false;
+        }
+        std::transform(origin_host.begin(), origin_host.end(), origin_host.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(host.begin(), host.end(), host.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return origin_host == host;
+    }
+
+    bool csrf_valid(const http::request<http::string_body>& request, const Form& form) const {
+        const std::string csrf_cookie = read_csrf_cookie(request, request_is_secure(request));
         const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
-        return !csrf_cookie.empty() && crypto::constant_time_equal(csrf_cookie, csrf_field);
+        return valid_csrf_token(csrf_cookie) && !csrf_field.empty() &&
+               crypto::constant_time_equal(csrf_cookie, csrf_field) && request_origin_ok(request);
+    }
+
+    // A rejected POST gets an explanation and a way back instead of a bare
+    // "403 csrf validation failed" that a user cannot act on.
+    http::response<http::string_body> csrf_failure(
+        const http::request<http::string_body>& request, const std::string& back,
+        unsigned version) {
+        std::string body =
+            "<div class=\"error\">表单已过期或来自其他站点，请返回后重新提交。 / "
+            "This form has expired or came from another site. Please go back and try again."
+            "</div>";
+        body += "<p><a href=\"" + html_escape(back.empty() ? "/" : back) + "\">返回 / Back</a></p>";
+        auto response = auth_page_response(simple_auth_page("请求被拒绝", body), version,
+                                           request_is_secure(request), false);
+        response.result(http::status::forbidden);
+        return response;
     }
 
     // Shared response for the password-reset pages: fresh CSRF cookie, no
@@ -1278,8 +1508,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         auto response = make_response(http::status::ok, version, std::move(html),
                                       "text/html; charset=utf-8");
         if (set_csrf) {
-            response.set(http::field::set_cookie,
-                         cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
+            set_csrf_cookie(response, csrf, secure);
         }
         response.set("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
@@ -1300,8 +1529,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                       login_page(display_site_id(site), rd, csrf, error,
                                                  site.mode != config::SiteMode::Basic),
                                       "text/html; charset=utf-8");
-        response.set(http::field::set_cookie,
-                     cookie_header("sha_csrf", csrf, "/", std::nullopt, secure, true));
+        set_csrf_cookie(response, csrf, secure);
         response.set("Content-Security-Policy",
                      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
         response.set("X-Frame-Options", "DENY");
@@ -1312,7 +1540,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
 
     http::response<http::string_body> show_forgot(const config::Site& site, unsigned version,
                                                   const http::request<http::string_body>& request) {
-        const std::string csrf = crypto::random_token(16);
+        const std::string csrf = csrf_token(request);
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
         body += "<p>输入用户名或已验证的邮箱，我们会发送一次性重置链接。</p>";
@@ -1331,8 +1559,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const auth::RequestContext& context, unsigned version) {
         const Form form = parse_form(request.body());
         if (!csrf_valid(request, form)) {
-            return make_response(http::status::forbidden, version, "csrf validation failed",
-                                 "text/plain; charset=utf-8");
+            return csrf_failure(request, "/auth/login", version);
         }
         const std::string identifier = form_field(form, "identifier").value_or(std::string{});
         const auto result =
@@ -1360,7 +1587,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 break;
         }
 
-        const std::string csrf = crypto::random_token(16);
+        const std::string csrf = csrf_token(request);
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
         body += "<div class=\"" + css_class + "\">" + html_escape(message) + "</div>";
@@ -1376,7 +1603,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                                  unsigned version,
                                                  const http::request<http::string_body>& request) {
         const std::string token = form_or_query(query, "token").value_or(std::string{});
-        const std::string csrf = crypto::random_token(16);
+        const std::string csrf = csrf_token(request);
         if (token.empty()) {
             std::string body;
             body += "<div class=\"error\">链接无效或已过期。 / This link is invalid or has "
@@ -1405,8 +1632,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         std::string_view query, const auth::RequestContext& context, unsigned version) {
         const Form form = parse_form(request.body());
         if (!csrf_valid(request, form)) {
-            return make_response(http::status::forbidden, version, "csrf validation failed",
-                                 "text/plain; charset=utf-8");
+            return csrf_failure(request, "/auth/login", version);
         }
         const std::string token =
             form_field(form, "token").value_or(form_or_query(query, "token").value_or(""));
@@ -1445,7 +1671,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         std::string body;
         body += "<div class=\"" + css_class + "\">" + html_escape(message) + "</div>";
         if (!success) {
-            const std::string csrf = crypto::random_token(16);
+            const std::string csrf = csrf_token(request);
             body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
             body += "<input type=\"hidden\" name=\"token\" value=\"" + html_escape(token) + "\">";
             body += "<label for=\"password\">新密码 / New password</label>";
@@ -1471,16 +1697,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                                    unsigned version) {
         const Form form = parse_form(request.body());
         const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(request[http::field::cookie].data(),
-                                          request[http::field::cookie].size()),
-                         "sha_csrf")
-                .value_or(std::string{});
-        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
-        if (csrf_cookie.empty() || !crypto::constant_time_equal(csrf_cookie, csrf_field)) {
-            return make_response(http::status::forbidden, version, "csrf validation failed",
-                                 "text/plain; charset=utf-8");
+        if (!csrf_valid(request, form)) {
+            return csrf_failure(request, "/auth/login?rd=" + url_encode(rd), version);
         }
+        // csrf_valid() proved the cookie matches the form, so the cookie value
+        // is the token to echo back on an error page.
+        const std::string csrf = read_csrf_cookie(request, request_is_secure(request));
 
         auth::RequestContext context = base_context;
         context.remember = form_field(form, "remember").has_value();
@@ -1495,9 +1717,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             case auth::LoginStatus::Ok: {
                 std::optional<std::int64_t> lifetime;
                 if (context.remember) {
+                    // Match the session row, which uses the per-site remember
+                    // lifetime rather than the global default.
                     lifetime = static_cast<std::int64_t>(
                         std::chrono::duration_cast<std::chrono::seconds>(
-                            service_->config().session.remember)
+                            service_->sessions().settings_for(site.id).remember_absolute)
                             .count());
                 }
                 // The password alone may not reach the target threshold. In
@@ -1513,20 +1737,24 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                 cookie_header(service_->cookie_name(site), result.session_id, "/",
                                               lifetime, secure, true,
                                               service_->cookie_domain(site)));
-                response.insert(http::field::set_cookie,
-                                cookie_header("sha_csrf", "", "/", 0, secure, true));
                 add_ticket_cookie(site, result.session_id, response, secure);
                 return response;
             }
-            case auth::LoginStatus::RateLimited:
-                return login_error(site, rd, csrf_cookie, "尝试次数过多，请稍后再试",
-                                   http::status::too_many_requests, version, secure);
+            case auth::LoginStatus::RateLimited: {
+                auto response = login_error(site, rd, csrf, "尝试次数过多，请稍后再试",
+                                            http::status::too_many_requests, version, secure);
+                const std::int64_t seconds =
+                    service_->login_retry_after(site, context.ip, username, now_ms());
+                response.set(http::field::retry_after,
+                             std::to_string(seconds > 0 ? seconds : 1));
+                return response;
+            }
             case auth::LoginStatus::Disabled:
-                return login_error(site, rd, csrf_cookie, "账号已被禁用",
+                return login_error(site, rd, csrf, "账号已被禁用",
                                    http::status::forbidden, version, secure);
             case auth::LoginStatus::InvalidCredentials:
             case auth::LoginStatus::Internal:
-                return login_error(site, rd, csrf_cookie, "用户名或密码错误",
+                return login_error(site, rd, csrf, "用户名或密码错误",
                                    http::status::unauthorized, version, secure);
         }
         return make_response(http::status::internal_server_error, version, "internal error",
@@ -1598,8 +1826,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                                  bool secure) {
         auto response = make_response(http::status::ok, version, mfa_page(state),
                                       "text/html; charset=utf-8");
-        response.set(http::field::set_cookie,
-                     cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
+        set_csrf_cookie(response, state.csrf, secure);
         if (!state.webauthn_state_cookie.empty()) {
             response.insert(http::field::set_cookie,
                             cookie_header("sha_webauthn", state.webauthn_state_cookie, "/auth",
@@ -1646,8 +1873,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                                     unsigned version, bool secure) {
         auto response = make_response(http::status::ok, version, manage_page(state),
                                       "text/html; charset=utf-8");
-        response.set(http::field::set_cookie,
-                     cookie_header("sha_csrf", state.csrf, "/", std::nullopt, secure, true));
+        set_csrf_cookie(response, state.csrf, secure);
         if (!state.webauthn_state_cookie.empty()) {
             response.insert(http::field::set_cookie,
                             cookie_header("sha_webauthn", state.webauthn_state_cookie, "/auth",
@@ -1679,12 +1905,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         if (cookie.empty()) {
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
         }
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(request[http::field::cookie].data(),
-                                          request[http::field::cookie].size()),
-                         "sha_csrf")
-                .value_or(std::string{});
-        const std::string csrf = csrf_cookie.empty() ? crypto::random_token(16) : csrf_cookie;
+        const std::string csrf = csrf_token(request);
 
         const auto authz = service_->authorize(site, cookie, auth::Service::manage_path(site),
                                               context, now_ms());
@@ -1719,17 +1940,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const auth::RequestContext& base_context, unsigned version) {
         const Form form = parse_form(request.body());
         const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(request[http::field::cookie].data(),
-                                          request[http::field::cookie].size()),
-                         "sha_csrf")
-                .value_or(std::string{});
-        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
-        if (csrf_cookie.empty() || !crypto::constant_time_equal(csrf_cookie, csrf_field)) {
-            return make_response(http::status::forbidden, version, "csrf validation failed",
-                                 "text/plain; charset=utf-8");
+        if (!csrf_valid(request, form)) {
+            return csrf_failure(request,
+                                auth::Service::manage_path(site) + "?rd=" + url_encode(rd),
+                                version);
         }
 
+        const std::string csrf = read_csrf_cookie(request, request_is_secure(request));
         const std::string cookie = session_cookie(site, request);
         if (cookie.empty()) {
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
@@ -1750,7 +1967,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         ManagePageState state;
         state.site_id = display_site_id(site);
         state.rd = rd;
-        state.csrf = csrf_cookie;
+        state.csrf = csrf;
         state.nonce = crypto::random_token(16);
 
         const std::string webauthn_state =
@@ -1830,6 +2047,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.webauthn_state_cookie = result.state_cookie;
             } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
                 state.error = "密码错误";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::StepUpRequired) {
+                state.error = "已绑定其他因子；请先完成一次现有因子的验证后再添加通行密钥";
             } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
                 state.error = "尝试次数过多，请稍后再试";
             } else {
@@ -1883,12 +2102,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
         const std::string cookie = session_cookie(site, request);
 
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(request[http::field::cookie].data(),
-                                          request[http::field::cookie].size()),
-                         "sha_csrf")
-                .value_or(std::string{});
-        const std::string csrf = csrf_cookie.empty() ? crypto::random_token(16) : csrf_cookie;
+        const std::string csrf = csrf_token(request);
         const bool secure = request_is_secure(request);
 
         if (cookie.empty()) {
@@ -1925,17 +2139,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const auth::RequestContext& base_context, unsigned version) {
         const Form form = parse_form(request.body());
         const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
-        const std::string csrf_cookie =
-            cookie_value(std::string_view(request[http::field::cookie].data(),
-                                          request[http::field::cookie].size()),
-                         "sha_csrf")
-                .value_or(std::string{});
-        const std::string csrf_field = form_field(form, "csrf").value_or(std::string{});
-        if (csrf_cookie.empty() || !crypto::constant_time_equal(csrf_cookie, csrf_field)) {
-            return make_response(http::status::forbidden, version, "csrf validation failed",
-                                 "text/plain; charset=utf-8");
+        if (!csrf_valid(request, form)) {
+            return csrf_failure(request, "/auth/mfa?rd=" + url_encode(rd), version);
         }
 
+        const std::string csrf = read_csrf_cookie(request, request_is_secure(request));
         const std::string cookie = session_cookie(site, request);
         if (cookie.empty()) {
             return redirect_response("/auth/login?rd=" + url_encode(rd), version);
@@ -1955,7 +2163,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         MfaPageState state;
         state.site_id = display_site_id(site);
         state.rd = rd;
-        state.csrf = csrf_cookie;
+        state.csrf = csrf;
         state.nonce = crypto::random_token(16);
         const std::string webauthn_state =
             cookie_value(std::string_view(request[http::field::cookie].data(),
@@ -2041,6 +2249,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             } else {
                 state.error = result.status == auth::EnrollResult::Status::InvalidPassword
                                   ? "密码错误"
+                              : result.status == auth::EnrollResult::Status::StepUpRequired
+                                  ? "已绑定验证器；请先完成一次现有验证器的验证后再重新绑定"
                               : result.status == auth::EnrollResult::Status::RateLimited
                                   ? "尝试次数过多，请稍后再试"
                                   : "无法开始绑定";
@@ -2082,6 +2292,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.webauthn_state_cookie = result.state_cookie;
             } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
                 state.error = "密码错误";
+            } else if (result.status == auth::WebAuthnOptionsResult::Status::StepUpRequired) {
+                state.error = "已绑定其他因子；请先完成一次现有因子的验证后再添加通行密钥";
             } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
                 state.error = "尝试次数过多，请稍后再试";
             } else if (result.status == auth::WebAuthnOptionsResult::Status::NoSession) {
@@ -2158,10 +2370,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                                             const http::request<http::string_body>& request,
                                             const auth::RequestContext& context,
                                             unsigned version) {
-        const std::string original =
-            std::string(request["X-Original-URI"]).empty()
-                ? std::string(request.target())
-                : std::string(request["X-Original-URI"]);
+        std::string original = std::string(request.target());
+        if (service_->config().server.trust_forwarded_headers) {
+            const std::string forwarded = std::string(request["X-Original-URI"]);
+            if (valid_original_uri(forwarded)) {
+                original = forwarded;
+            }
+        }
 
         const std::string cookie = session_cookie(site, request);
         if (!cookie.empty()) {
@@ -2360,17 +2575,49 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         return clear_state(response);
     }
 
+    http::response<http::string_body> logout_page(const config::Site* site,
+                                                  const http::request<http::string_body>& request,
+                                                  std::string_view query, unsigned version) {
+        const std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
+        const bool secure = request_is_secure(request);
+        const std::string csrf = csrf_token(request);
+        std::string body;
+        body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
+        body += "<input type=\"hidden\" name=\"rd\" value=\"" + html_escape(rd) + "\">";
+        body += "<p>确定要退出登录吗？ / Sign out of " +
+                html_escape(site != nullptr ? display_site_id(*site) : std::string("this site")) +
+                "?</p>";
+        if (site != nullptr && site->enforcement == config::Enforcement::Ticket) {
+            body += "<p class=\"hint\">票据模式：退出只会清除本浏览器的 Cookie，其他设备上的票据"
+                    "在有效期内仍然可用。 / Ticket mode: signing out only clears this browser; "
+                    "tickets on other devices stay valid until they expire.</p>";
+        }
+        body += "<button type=\"submit\">退出登录 / Sign out</button>";
+        std::string page = simple_auth_page("退出登录", body);
+        // The confirmation page is a form that posts back to the same path.
+        // Re-set the cookie: a session cookie can outlive the CSRF cookie, and
+        // without a matching cookie the POST would be rejected.
+        auto response = auth_page_response(std::move(page), version, secure, true, csrf);
+        return response;
+    }
+
     http::response<http::string_body> logout(const config::Site* site,
                                              const http::request<http::string_body>& request,
-                                             std::string_view query, unsigned version) {
-        std::string rd = safe_redirect(form_or_query(query, "rd").value_or("/"));
+                                             const auth::RequestContext& /*context*/,
+                                             unsigned version) {
+        const Form form = parse_form(request.body());
+        if (!csrf_valid(request, form)) {
+            const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
+            return csrf_failure(request, "/auth/logout?rd=" + url_encode(rd), version);
+        }
+        const std::string rd = safe_redirect(form_field(form, "rd").value_or("/"));
         if (site != nullptr) {
             const std::string cookie = session_cookie(*site, request);
             if (!cookie.empty()) {
                 service_->logout(cookie);
             }
             const bool secure = request_is_secure(request);
-            auto response = redirect_response(rd, version);
+            auto response = see_other(rd, version);
             response.set(http::field::set_cookie,
                          cookie_header(service_->cookie_name(*site), "", "/", 0, secure, true,
                                        service_->cookie_domain(*site)));
@@ -2382,7 +2629,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             }
             return response;
         }
-        return redirect_response(rd, version);
+        return see_other("/", version);
     }
 
     static std::optional<std::string> form_or_query(std::string_view query,

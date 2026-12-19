@@ -107,13 +107,13 @@ A TOML bare key cannot contain `:`, so quotes are mandatory; in YAML it is writt
 
 ---
 
-## ADR-009 Admin UI has no authentication on localhost
+## ADR-009 Admin UI has no login page; loopback is the boundary
 
-**Decision**: The admin UI listens on `127.0.0.1:9091` by default and performs no login authentication; it provides configuration editing, user management, session management and audit viewing.
+**Decision**: The admin UI listens on `127.0.0.1:9091` by default and has no login page; it provides configuration editing, user management, session management and audit viewing. A non-loopback listener requires `admin_allow_remote = true` and an `admin_token` (at least 16 characters), enforced at startup; with a token every request needs `Authorization: Bearer ...`. Without a token the console rejects non-loopback peers and non-loopback `Host` values. Keys that move files or change listeners/DSNs are refused unless `admin_allow_sensitive_changes = true`.
 
-**Rationale**: The user explicitly required "no auth on the main admin — if I can't get in, it's useless"; access control is delegated to the network layer.
+**Rationale**: The user explicitly required "no auth on the main admin — if I can't get in, it's useless"; access control is delegated to the network layer for the local case. An accidental or careless non-loopback bind, however, would expose in-app superuser powers to the network, so that configuration is refused rather than merely warned about.
 
-**Consequences**: Anyone able to reach that port holds in-app superuser privileges; the documentation and startup log must carry a prominent warning; binding to a non-loopback address must print a high-risk notice; every admin operation is written to the audit log.
+**Consequences**: Anyone able to reach the loopback port holds in-app superuser privileges; should the console ever be exposed, the bearer token and TLS in front are mandatory. Config edits are validated in a sandbox, backed up and rolled back when the hot reload fails. Every admin operation is written to the audit log.
 
 ---
 

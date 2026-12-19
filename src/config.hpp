@@ -21,6 +21,16 @@ enum class ProviderMode { Factor, Identity };
 enum class RateLimitBackend { Memory, Database };
 enum class SessionBackend { Server, Stateless, Hybrid };
 enum class LogFormat { Text, Json };
+// How the client address is taken from X-Forwarded-For when several entries
+// are present. Proxies that append (`$proxy_add_x_forwarded_for`) put the real
+// client last; proxies that pass `$remote_addr` send a single entry, where both
+// settings agree.
+enum class ForwardedForMode { First, Last };
+// Cookie sharing between sites of one namespace. `Site` keeps each site's
+// login separate (the secure default); `Namespace` restores the historical
+// behaviour where every site in a namespace shares one cookie.
+enum class SessionCookieScope { Namespace, Site };
+enum class WebAuthnUserVerification { Preferred, Required };
 
 struct Config;
 
@@ -70,6 +80,7 @@ struct SessionSettings {
     std::chrono::seconds absolute{std::chrono::hours(24 * 7)};
     std::chrono::seconds remember{std::chrono::hours(24 * 30)};
     std::chrono::seconds slide_interval{std::chrono::seconds(60)};
+    SessionCookieScope cookie_scope = SessionCookieScope::Site;
 };
 
 // Per-site lifetime overrides. Unset fields inherit the global [session]
@@ -140,12 +151,30 @@ struct Smtp {
 struct ServerSettings {
     std::string listen = "unix:/run/smart-http-auth/auth.sock";
     std::optional<std::string> admin_listen = std::string("127.0.0.1:9091");
+    // The console has no login page. Binding it to anything but a loopback
+    // address requires `admin_allow_remote` plus `admin_token`; the startup
+    // check refuses the combination otherwise.
+    bool admin_allow_remote = false;
+    std::string admin_token;
+    // The console may rewrite any key, including ones that change where files
+    // are written (`audit.file`, `data_dir`, ...). That turns the console into
+    // "write as the service user", so it is off unless an operator opts in.
+    bool admin_allow_sensitive_changes = false;
     std::string data_dir = "/var/lib/smart-http-auth";
     // Absolute base URL users reach this service at. Needed for external OAuth
     // because the provider compares the redirect_uri byte for byte.
     std::string public_url;
     // stderr log encoding. Text is the readable default; json suits shippers.
     LogFormat log_format = LogFormat::Text;
+    // Trust X-Forwarded-For/Proto/Host, X-Original-* and X-Auth-Site. Required
+    // for the documented reverse-proxy deployment; set false only when the
+    // service is reachable without a proxy in front of it.
+    bool trust_forwarded_headers = true;
+    ForwardedForMode forwarded_for = ForwardedForMode::Last;
+    // Refuse authentication requests that arrive without X-Forwarded-For. A
+    // unix socket otherwise reports every client as "unix", so one attacker
+    // would share a rate-limit bucket with everyone else.
+    bool require_forwarded_for = false;
 };
 
 // Where sessions, audit rows and database rate-limit counters live. The
@@ -175,6 +204,16 @@ struct SecuritySettings {
     RateLimitBackend rate_limit_backend = RateLimitBackend::Memory;
     int rate_limit_attempts = 5;
     std::chrono::seconds rate_limit_window{std::chrono::minutes(15)};
+    // Also count failures per account, not only per client address. Stops
+    // password spraying from many addresses, at the cost of letting an attacker
+    // lock a known account out for one window.
+    bool login_rate_limit_by_user = true;
+    // Replacing an already enrolled second factor (TOTP, passkey, recovery
+    // codes) requires a session that already satisfies the manage threshold.
+    // Password-only re-enrolment is the classic MFA bypass; operators whose
+    // users cannot reach the manage page can turn this off.
+    bool rebind_requires_step_up = true;
+    WebAuthnUserVerification webauthn_user_verification = WebAuthnUserVerification::Preferred;
 };
 
 struct AuditSettings {

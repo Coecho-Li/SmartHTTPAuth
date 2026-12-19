@@ -297,6 +297,30 @@ void parse_server(const toml::table& root, Config& config, Errors& errors) {
     if (auto data_dir = get_string(*server, "data_dir", "server", errors)) {
         config.server.data_dir = *data_dir;
     }
+    if (auto allow = get_bool(*server, "admin_allow_remote", "server", errors)) {
+        config.server.admin_allow_remote = *allow;
+    }
+    if (auto token = get_string(*server, "admin_token", "server", errors)) {
+        config.server.admin_token = *token;
+    }
+    if (auto allow = get_bool(*server, "admin_allow_sensitive_changes", "server", errors)) {
+        config.server.admin_allow_sensitive_changes = *allow;
+    }
+    if (auto trust = get_bool(*server, "trust_forwarded_headers", "server", errors)) {
+        config.server.trust_forwarded_headers = *trust;
+    }
+    if (auto mode = get_string(*server, "forwarded_for", "server", errors)) {
+        if (*mode == "first") {
+            config.server.forwarded_for = ForwardedForMode::First;
+        } else if (*mode == "last") {
+            config.server.forwarded_for = ForwardedForMode::Last;
+        } else {
+            add(errors, "server.forwarded_for must be one of: first, last");
+        }
+    }
+    if (auto require = get_bool(*server, "require_forwarded_for", "server", errors)) {
+        config.server.require_forwarded_for = *require;
+    }
     if (auto public_url = get_string(*server, "public_url", "server", errors)) {
         config.server.public_url = *public_url;
     }
@@ -366,6 +390,15 @@ void parse_session(const toml::table& root, Config& config, Errors& errors) {
     if (auto slide = get_duration(*session, "slide_interval", "session", errors)) {
         config.session.slide_interval = *slide;
     }
+    if (auto scope = get_string(*session, "cookie_scope", "session", errors)) {
+        if (*scope == "site") {
+            config.session.cookie_scope = SessionCookieScope::Site;
+        } else if (*scope == "namespace") {
+            config.session.cookie_scope = SessionCookieScope::Namespace;
+        } else {
+            add(errors, "session.cookie_scope must be one of: site, namespace");
+        }
+    }
 }
 
 void parse_ticket(const toml::table& root, Config& config, Errors& errors) {
@@ -429,6 +462,22 @@ void parse_security(const toml::table& root, Config& config, Errors& errors) {
     }
     if (auto window = get_duration(*security, "rate_limit_window", "security", errors)) {
         config.security.rate_limit_window = *window;
+    }
+    if (auto value = get_bool(*security, "login_rate_limit_by_user", "security", errors)) {
+        config.security.login_rate_limit_by_user = *value;
+    }
+    if (auto value = get_bool(*security, "rebind_requires_step_up", "security", errors)) {
+        config.security.rebind_requires_step_up = *value;
+    }
+    if (auto uv = get_string(*security, "webauthn_user_verification", "security", errors)) {
+        if (*uv == "preferred") {
+            config.security.webauthn_user_verification = WebAuthnUserVerification::Preferred;
+        } else if (*uv == "required") {
+            config.security.webauthn_user_verification = WebAuthnUserVerification::Required;
+        } else {
+            add(errors,
+                "security.webauthn_user_verification must be one of: preferred, required");
+        }
     }
 }
 
@@ -971,10 +1020,65 @@ bool is_http_url(std::string_view url) {
     return !authority.empty() && authority.find('@') == std::string_view::npos;
 }
 
+bool is_https_url(std::string_view url) { return url.rfind("https://", 0) == 0; }
+
+// True when `listen` names a loopback address. Accepts `host:port`,
+// `tcp:host:port` and `[::1]:port`.
+bool is_loopback_listen(std::string_view listen) {
+    std::string text(listen);
+    if (text.rfind("tcp:", 0) == 0) {
+        text = text.substr(4);
+    }
+    std::string host;
+    if (!text.empty() && text.front() == '[') {
+        const std::size_t close = text.find(']');
+        if (close == std::string::npos) {
+            return false;
+        }
+        host = text.substr(1, close - 1);
+    } else {
+        const std::size_t colon = text.rfind(':');
+        if (colon == std::string::npos) {
+            return false;
+        }
+        host = text.substr(0, colon);
+    }
+    if (host == "localhost") {
+        return true;
+    }
+    if (host == "::1") {
+        return true;
+    }
+    // 127.0.0.0/8 is entirely loopback.
+    return host.rfind("127.", 0) == 0;
+}
+
 void validate(Config& config, Errors& errors) {
     if (config.system.driver != SystemStoreDriver::Sqlite &&
         !config.system.dsn.has_value()) {
         add(errors, "system.dsn is required for the chosen system store driver");
+    }
+
+    // The admin console has no login page: its boundary is the address it
+    // listens on. Refuse to start with a non-loopback listener unless the
+    // operator opted in and supplied a bearer token.
+    if (config.server.admin_listen.has_value()) {
+        const std::string& admin_listen = *config.server.admin_listen;
+        if (!is_loopback_listen(admin_listen)) {
+            if (!config.server.admin_allow_remote) {
+                add(errors,
+                    "server.admin_listen " + admin_listen +
+                        " is not a loopback address; set server.admin_allow_remote = true "
+                        "and server.admin_token to expose the console");
+            } else if (config.server.admin_token.empty()) {
+                add(errors,
+                    "server.admin_allow_remote requires server.admin_token: the console has "
+                    "no other authentication");
+            }
+        }
+        if (!config.server.admin_token.empty() && config.server.admin_token.size() < 16) {
+            add(errors, "server.admin_token must be at least 16 characters");
+        }
     }
 
     std::set<std::string> site_ids;
@@ -1119,16 +1223,30 @@ void validate(Config& config, Errors& errors) {
             add(errors, where + ".authorize_url is required");
         } else if (!is_http_url(provider.authorize_url)) {
             add(errors, where + ".authorize_url must be an absolute http(s) URL");
+        } else if (!is_https_url(provider.authorize_url) &&
+                   !provider.allow_insecure_tls) {
+            add(errors, where +
+                            ".authorize_url must use https; plain http is only allowed with "
+                            "allow_insecure_tls = true (testing)");
         }
         if (provider.token_url.empty()) {
             add(errors, where + ".token_url is required");
         } else if (!is_http_url(provider.token_url)) {
             add(errors, where + ".token_url must be an absolute http(s) URL");
+        } else if (!is_https_url(provider.token_url) && !provider.allow_insecure_tls) {
+            add(errors, where +
+                            ".token_url must use https; plain http is only allowed with "
+                            "allow_insecure_tls = true (testing)");
         }
         if (provider.userinfo_url.empty()) {
             add(errors, where + ".userinfo_url is required");
         } else if (!is_http_url(provider.userinfo_url)) {
             add(errors, where + ".userinfo_url must be an absolute http(s) URL");
+        } else if (!is_https_url(provider.userinfo_url) &&
+                   !provider.allow_insecure_tls) {
+            add(errors, where +
+                            ".userinfo_url must use https; plain http is only allowed with "
+                            "allow_insecure_tls = true (testing)");
         }
         if (provider.claim_username.empty()) {
             add(errors, where + ".claim_username must not be empty");

@@ -155,16 +155,19 @@ int main(int argc, char** argv) {
             sigaddset(&signals, SIGTERM);
             pthread_sigmask(SIG_BLOCK, &signals, nullptr);
 
-            // Loopback-only management console (no authentication by design).
+            // Management console. Loopback-only unless an operator configured a
+            // token and explicitly allowed a remote listener.
             std::unique_ptr<sha::admin::Server> admin;
             std::thread admin_worker;
             if (config.server.admin_listen.has_value()) {
                 admin = std::make_unique<sha::admin::Server>(
-                    manager, *config.server.admin_listen);
+                    manager, *config.server.admin_listen, config.server.admin_token,
+                    config.server.admin_allow_sensitive_changes);
                 admin_worker = std::thread([&admin] { admin->run(); });
                 sha::log::write(sha::log::Level::Info, "admin console listening",
                                 {{"url", "http://" + admin->bound() + "/"},
-                                 {"authentication", "none"}});
+                                 {"authentication",
+                                  config.server.admin_token.empty() ? "loopback" : "bearer"}});
             }
 
             std::thread worker([&] { server.run(); });

@@ -309,13 +309,33 @@ void test_rate_limit() {
                                                 ctx, now + 10);
     check(blocked.status == sha::auth::LoginStatus::RateLimited, "fourth attempt is rate limited");
 
+    // The default also counts per account, so spraying from another address is
+    // stopped as well.
     const auto other = service.login_password(fixture.site(), "alice", "alice-secret",
                                               context("10.0.0.10"), now + 10);
-    check(other.status == sha::auth::LoginStatus::Ok, "other IP is unaffected");
+    check(other.status == sha::auth::LoginStatus::RateLimited,
+          "other IP is also blocked for the targeted account");
 
     const auto later = service.login_password(fixture.site(), "alice", "alice-secret", ctx,
                                               now + 16 * 60'000);
     check(later.status == sha::auth::LoginStatus::Ok, "window expiry unlocks the IP");
+
+    // Address-only limiting remains available for deployments where account
+    // lockout by an attacker is worse than spraying.
+    sha::config::Config per_address = fixture.make_config();
+    per_address.security.login_rate_limit_by_user = false;
+    sha::auth::Service address_service(std::move(per_address), fixture.system);
+    for (int i = 0; i < 3; ++i) {
+        (void)address_service.login_password(fixture.site(), "alice", "wrong", ctx, now + i);
+    }
+    const auto blocked_ip = address_service.login_password(
+        fixture.site(), "alice", "alice-secret", ctx, now + 10);
+    check(blocked_ip.status == sha::auth::LoginStatus::RateLimited,
+          "the address is still rate limited");
+    const auto other_ip = address_service.login_password(
+        fixture.site(), "alice", "alice-secret", context("10.0.0.10"), now + 10);
+    check(other_ip.status == sha::auth::LoginStatus::Ok,
+          "another address can still log in when per-user counting is off");
 }
 
 void test_step_up() {
@@ -527,6 +547,16 @@ void test_password_change_and_unbind() {
     check(confirm.status == sha::auth::StepUpResult::Status::Ok, "totp enrollment confirms");
     check(confirm.score == 7, "totp adds points");
 
+    // A password-only session must not be able to replace the enrolled secret.
+    const auto password_only = service.login_password(site, "alice", "new-secret",
+                                                      context("10.0.0.24"), now + 7);
+    check(password_only.status == sha::auth::LoginStatus::Ok, "password-only login works");
+    const auto rebind =
+        service.begin_totp_enrollment(site, password_only.session_id, "new-secret",
+                                      context("10.0.0.24"), now + 7);
+    check(rebind.status == sha::auth::EnrollResult::Status::StepUpRequired,
+          "rebinding an enrolled factor needs a step-up", rebind.detail);
+
     const auto wrong_unbind = service.unbind_totp(site, first.session_id, "nope",
                                                   context("10.0.0.20"), now + 8);
     check(wrong_unbind.status == sha::auth::StepUpResult::Status::Invalid,
@@ -582,6 +612,7 @@ void test_password_reset_email() {
     check(requested.status == sha::auth::PasswordResetRequestResult::Status::Ok,
           "the reset request is accepted", requested.detail);
 
+    service.drain_background();
     const std::string raw = server.finish();
     check(raw.find("To: <alice@example.com>\n") != std::string::npos,
           "the reset message goes to the verified mailbox");
@@ -680,7 +711,66 @@ void test_host_and_cookie() {
 
     sha::config::Site no_group = fixture.site();
     no_group.sso_group.reset();
-    check(service.cookie_name(no_group) == "sha_corp", "cookie name falls back to the namespace");
+    check(service.cookie_name(no_group) == "sha_blog",
+          "cookie name falls back to the site id by default");
+
+    sha::config::Config shared = fixture.make_config();
+    shared.session.cookie_scope = sha::config::SessionCookieScope::Namespace;
+    sha::auth::Service namespace_service(std::move(shared), fixture.system);
+    sha::config::Site plain = namespace_service.config().sites.front();
+    plain.sso_group.reset();
+    check(namespace_service.cookie_name(plain) == "sha_corp",
+          "cookie_scope = namespace restores shared cookies");
+}
+
+void test_sessions_are_site_bound() {
+    Fixture fixture;
+    sha::config::Config config = fixture.make_config();
+    config.sites.front().sso_group.reset();
+    config.sso_groups.clear();
+    sha::config::Site sibling = config.sites.front();
+    sibling.id = "www";
+    sibling.hosts = {"www.example"};
+    config.sites.push_back(sibling);
+
+    sha::auth::Service service(std::move(config), fixture.system);
+    const sha::config::Site& blog = service.config().sites.at(0);
+    const sha::config::Site& www = service.config().sites.at(1);
+    const std::int64_t now = 1'700'000'000'000;
+
+    const auto login = service.login_password(blog, "alice", "alice-secret",
+                                              context("10.0.0.80"), now);
+    check(login.status == sha::auth::LoginStatus::Ok, "login on the first site works");
+    check(service.authorize(blog, login.session_id, "/staff", context("10.0.0.80"), now + 1)
+                  .status == sha::auth::AuthzStatus::Allow,
+          "the session is valid on its own site");
+
+    // Same namespace, no sso_group: the session must not leak across sites.
+    const auto leak = service.authorize(www, login.session_id, "/", context("10.0.0.80"),
+                                        now + 2);
+    check(leak.status == sha::auth::AuthzStatus::LoginRequired,
+          "a session is not valid on a sibling site", leak.detail);
+
+    // The historical namespace-wide behaviour stays available as an option.
+    sha::config::Config shared = fixture.make_config();
+    shared.sites.front().sso_group.reset();
+    shared.sso_groups.clear();
+    sha::config::Site shared_sibling = shared.sites.front();
+    shared_sibling.id = "www";
+    shared_sibling.hosts = {"www.example"};
+    shared.sites.push_back(shared_sibling);
+    shared.session.cookie_scope = sha::config::SessionCookieScope::Namespace;
+
+    sha::auth::Service shared_service(std::move(shared), fixture.system);
+    const sha::config::Site& shared_blog = shared_service.config().sites.at(0);
+    const sha::config::Site& shared_www = shared_service.config().sites.at(1);
+    const auto shared_login = shared_service.login_password(
+        shared_blog, "alice", "alice-secret", context("10.0.0.81"), now);
+    check(shared_login.status == sha::auth::LoginStatus::Ok, "login with namespace scope works");
+    check(shared_service.authorize(shared_www, shared_login.session_id, "/",
+                                   context("10.0.0.81"), now + 1)
+                  .status == sha::auth::AuthzStatus::Allow,
+          "cookie_scope = namespace allows the sibling site");
 }
 
 void test_legacy_hash_rehashed_on_login() {
@@ -830,6 +920,7 @@ int main() {
     test_acls();
     test_rate_limit();
     test_host_and_cookie();
+    test_sessions_are_site_bound();
     test_step_up();
     test_email_otp();
     test_password_reset_email();

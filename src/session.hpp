@@ -78,6 +78,9 @@ class Manager {
     void set_cache_capacity(std::size_t capacity);
     std::size_t cached() const;
 
+    // Lifetime rules that apply to `site` (per-site overrides included).
+    const Settings& settings_for(std::string_view site) const;
+
    private:
     struct CacheEntry {
         store::SessionRecord record;
@@ -85,7 +88,6 @@ class Manager {
         std::list<std::string>::iterator position;
     };
 
-    const Settings& settings_for(std::string_view site) const;
     void put(const store::SessionRecord& record, std::int64_t checked_at);
     void drop(std::string_view id);
 
