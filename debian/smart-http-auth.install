@@ -3,7 +3,7 @@ examples/README.md usr/share/smart-http-auth/examples
 examples/nginx/* usr/share/smart-http-auth/examples/nginx
 examples/sites.d/* usr/share/smart-http-auth/examples/sites.d
 contrib/njs/* usr/share/smart-http-auth/njs
-usr/share/smart-http-auth/po
+po/*.po usr/share/smart-http-auth/po
 docs/*.md usr/share/doc/smart-http-auth/docs
 docs/en/*.md usr/share/doc/smart-http-auth/docs/en
 deploy/README.md usr/share/doc/smart-http-auth
