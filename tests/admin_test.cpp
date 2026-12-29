@@ -185,6 +185,13 @@ void test_pages_and_sessions() {
     check(home.body().find("blog") != std::string::npos, "dashboard lists the site");
     check(home.body().find("总览") != std::string::npos, "dashboard is the overview");
 
+    const auto english_home =
+        send(target, http::verb::get, "/", "", {{"Accept-Language", "en-US,en;q=0.9"}});
+    check(english_home.result() == http::status::ok, "English dashboard answers");
+    check(english_home.body().find("Overview") != std::string::npos &&
+              english_home.body().find("总览") == std::string::npos,
+          "Accept-Language selects English in the admin console");
+
     const auto metrics = send(target, http::verb::get, "/metrics", "");
     check(metrics.result() == http::status::ok, "metrics answers");
     check(metrics.body().find("smart_http_auth_up 1") != std::string::npos,
