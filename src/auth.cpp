@@ -3,6 +3,7 @@
 
 #include "crypto.hpp"
 #include "expression.hpp"
+#include "i18n.hpp"
 #include "json.hpp"
 #include "log.hpp"
 #include "metrics.hpp"
@@ -1055,12 +1056,8 @@ EmailOtpSendResult Service::send_email_otp(const config::Site& site,
 
     smtp::Message message;
     message.to = user.email;
-    message.subject = "登录验证码 - " + site.id;
-    message.body = "你的验证码是 " + issued.code + "，10 分钟内有效。\n\n"
-                   "Your verification code is " + issued.code +
-                   "; it expires in 10 minutes.\n\n"
-                   "如果不是你本人操作，请忽略此邮件。\n"
-                   "If you did not try to sign in, ignore this message.\n";
+    message.subject = i18n::trf("email.otp.subject", site.id);
+    message.body = i18n::trf("email.otp.body", issued.code);
     try {
         smtp::send(*config_.smtp, message);
     } catch (const std::exception& error) {
@@ -1472,16 +1469,13 @@ PasswordResetRequestResult Service::request_password_reset(const config::Site& s
     const config::Site site_copy = site;
     const users::User user_copy = *user;
     const config::Smtp smtp_copy = *config_.smtp;
-    enqueue_background([this, site_copy, user_copy, smtp_copy, link, now, context] {
+    const std::string language = i18n::current_language().code;
+    enqueue_background([this, site_copy, user_copy, smtp_copy, link, now, context, language] {
+        i18n::LanguageScope language_scope(language);
         smtp::Message message;
         message.to = user_copy.email;
-        message.subject = "重置密码 - " + site_copy.id;
-        message.body = "请打开下面的链接重置密码，链接 10 分钟内有效且只能使用一次：\n" + link +
-                       "\n\n"
-                       "Open the link below to reset your password. It is valid for 10 minutes "
-                       "and can be used once:\n" + link + "\n\n" +
-                       "如果不是你本人操作，请忽略此邮件。\n"
-                       "If you did not request a reset, ignore this message.\n";
+        message.subject = i18n::trf("email.reset.subject", site_copy.id);
+        message.body = i18n::trf("email.reset.body", link);
         try {
             smtp::send(smtp_copy, message);
         } catch (const std::exception& error) {

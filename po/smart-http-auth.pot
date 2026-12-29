@@ -1,0 +1,1212 @@
+# smart-http-auth translation template.
+# Copyright (C) 2026 smart-http-auth contributors
+# This file is distributed under the same license as the project.
+#
+# Generated from the source string table by scripts/i18n_extract.py.
+# msgctxt is the stable message key used by the code; msgid is the
+# English source text shown to translators. Add translations to the
+# po/<lang>.po files (Weblate manages those), not to this template.
+msgid ""
+msgstr ""
+"Project-Id-Version: smart-http-auth 0.1.3\n"
+"Report-Msgid-Bugs-To: https://github.com/Jianyin-Li/SmartHTTPAuth/issues\n"
+"POT-Creation-Date: 2026-12-29 00:00+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+"X-Generator: scripts/i18n_extract.py\n"
+
+#: src/i18n.cpp
+msgctxt "common.back"
+msgid "Back"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "common.logout"
+msgid "Sign out"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "common.too_many_attempts"
+msgid "Too many attempts, try again later."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.title"
+msgid "Sign in - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.username"
+msgid "Username"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.password"
+msgid "Password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.remember"
+msgid "Remember me (30 days)"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.submit"
+msgid "Sign in"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.forgot"
+msgid "Forgot password?"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.error.rate_limited"
+msgid "Too many attempts, try again later."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.error.disabled"
+msgid "This account has been disabled."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.error.invalid"
+msgid "Wrong username or password."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.webauthn.unsupported"
+msgid "This browser does not support passkeys."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "login.webauthn.failed"
+msgid "The operation was cancelled or failed: "
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "csrf.title"
+msgid "Request rejected"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "csrf.error"
+msgid "This form has expired or came from another site. Please go back and try again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "stepup.error.invalid"
+msgid "Incorrect code."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "stepup.error.replayed"
+msgid "This code has already been used. Wait for the next code."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "stepup.error.not_configured"
+msgid "This verification method is not enabled for this site."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "stepup.error.internal"
+msgid "Internal server error."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.page_title"
+msgid "Reset password - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.forgot.hint"
+msgid "Enter your username or verified e-mail address and we will send a one-time reset link."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.identifier_label"
+msgid "Username or e-mail"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.send_link"
+msgid "Send link"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.sent"
+msgid "If the account exists, a reset link has been sent."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.rate_limited"
+msgid "Too many requests, try again later."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.not_configured"
+msgid "E-mail reset is not available on this site."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.send_failed"
+msgid "Could not send the message, try again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.send_again"
+msgid "Send again"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.invalid_link"
+msgid "This link is invalid or has expired."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.request_new"
+msgid "Request a new link."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.new_password"
+msgid "New password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.confirm_password"
+msgid "Confirm password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.update_password"
+msgid "Update password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.password_mismatch"
+msgid "The passwords do not match."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.password_updated"
+msgid "Password updated and other sessions were revoked. Please sign in again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "reset.too_short"
+msgid "The password is too short."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.title"
+msgid "Two-factor authentication - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.heading"
+msgid "{} · Two-factor authentication"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.heading"
+msgid "Authenticator code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.label"
+msgid "6-digit code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.verify"
+msgid "Verify"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.password"
+msgid "Password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.heading"
+msgid "Bind authenticator"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.hint"
+msgid "Enter your password to begin."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.submit"
+msgid "Start binding"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.heading"
+msgid "Add the secret to your authenticator"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.secret_hint"
+msgid "Enter the secret manually:"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.uri_hint"
+msgid "Or use the link:"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.label"
+msgid "6-digit code shown by the authenticator"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.submit"
+msgid "Confirm binding"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.heading"
+msgid "Use a recovery code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.left"
+msgid "{} left."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.label"
+msgid "Recovery code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.new.heading"
+msgid "Generate recovery codes"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.new.hint"
+msgid "Enter your password to generate 10 one-time recovery codes."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.generate"
+msgid "Generate"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.codes.heading"
+msgid "New recovery codes"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.codes.hint"
+msgid "Save them now; each code can be used once."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.email.heading"
+msgid "E-mail code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.email.no_mailbox"
+msgid "This account has no e-mail address; contact the administrator."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.email.sent_hint"
+msgid "The code will be sent to {} and is valid for 10 minutes."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.email.send"
+msgid "Send code"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.email.label"
+msgid "6-digit code from the e-mail"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.heading"
+msgid "Passkeys"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.follow_hint"
+msgid "Complete the passkey operation in your browser."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.waiting"
+msgid "Waiting for passkey…"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.bound_count"
+msgid "{} passkey(s) are bound to this domain."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.verify"
+msgid "Verify with a passkey"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.enroll_hint"
+msgid "Enter your password to bind a passkey for future two-factor authentication."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.label"
+msgid "Name (optional)"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.placeholder"
+msgid "e.g. laptop fingerprint"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.enroll_submit"
+msgid "Bind passkey"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.heading"
+msgid "Third-party accounts"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.hint"
+msgid "Bind a third-party account to use it as a second factor."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.bind"
+msgid "Bind {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.no_methods"
+msgid "No second-factor method is available for this site; contact the administrator."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.step_up_higher"
+msgid "Verification succeeded, but the target path requires a higher verification level."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.email_sent"
+msgid "A code has been sent to {}."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_cooldown"
+msgid "A code was sent recently; check your inbox or try again later."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_rate_limited"
+msgid "Too many messages, try again later."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_not_configured"
+msgid "E-mail codes are not enabled for this site."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_send_failed"
+msgid "Could not send the code; contact the administrator."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.totp_rebind_step_up"
+msgid "An authenticator is already bound; complete verification with the existing authenticator before binding again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.enroll_begin_failed"
+msgid "Could not start binding."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.totp_bound"
+msgid "Authenticator bound."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_no_credentials"
+msgid "No passkey is bound to this domain; bind one first."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_begin_assert_failed"
+msgid "Could not start passkey verification."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_assert_failed"
+msgid "Passkey verification failed, please try again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.title"
+msgid "Account management - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.heading"
+msgid "{} · Account management"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.score"
+msgid "{} · Current score {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.change_password.heading"
+msgid "Change password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.old_password"
+msgid "Current password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.new_password"
+msgid "New password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.confirm_password"
+msgid "Confirm new password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.logout_others"
+msgid "Sign out other devices (unchecked by default)"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.update_password"
+msgid "Update password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.heading"
+msgid "Unbind authenticator"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.hint"
+msgid "After unbinding you must bind it again to use TOTP."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.submit"
+msgid "Unbind TOTP"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.heading"
+msgid "Recovery codes"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.left"
+msgid "{} left. Regenerating invalidates all old recovery codes."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.regenerate"
+msgid "Regenerate recovery codes"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.heading"
+msgid "Passkeys"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.follow_hint"
+msgid "Complete the passkey binding in your browser."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.placeholder"
+msgid "e.g. phone"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.enroll_submit"
+msgid "Bind new passkey"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.bound_at"
+msgid "Bound at {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.last_used"
+msgid "Last used {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.remove_passkey"
+msgid "Remove this passkey"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.hint"
+msgid "Bind a third-party account to use it as a second factor when signing in."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.auto_linked"
+msgid "Automatically linked"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.unlink"
+msgid "Unlink {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.back"
+msgid "Back"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.password_mismatch"
+msgid "The new passwords do not match."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.password_updated"
+msgid "Password updated."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.password_updated_revoked"
+msgid "Password updated and signed out of {} other device(s)."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.old_password"
+msgid "Current password is incorrect."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.new_password_too_short"
+msgid "The new password is too short."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.update_password_failed"
+msgid "Could not update the password."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.totp_unbound"
+msgid "Authenticator unbound."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.password_wrong"
+msgid "Incorrect password."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.unbind_totp_failed"
+msgid "Could not unbind the authenticator."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.recovery_regenerated"
+msgid "New recovery codes generated; all old recovery codes are invalid."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.regenerate_recovery_failed"
+msgid "Could not generate recovery codes."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.oauth_unlinked"
+msgid "Third-party account unlinked."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.oauth_not_found"
+msgid "Incorrect password or the link does not exist."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.unlink_oauth_failed"
+msgid "Could not unlink the third-party account."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.step_up_required"
+msgid "Another factor is already bound; complete verification with an existing factor before adding a passkey."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_begin_failed"
+msgid "Could not start binding the passkey."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.webauthn_bound"
+msgid "Passkey bound."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_bind_failed"
+msgid "Passkey binding failed, please try again."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.notice.webauthn_removed"
+msgid "Passkey removed."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_not_found"
+msgid "Incorrect password or the passkey does not exist."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_remove_failed"
+msgid "Could not remove the passkey."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "manage.error.unknown_action"
+msgid "Unknown action."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "logout.page_title"
+msgid "Sign out"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "logout.confirm"
+msgid "Are you sure you want to sign out of {}?"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "logout.ticket_hint"
+msgid "Ticket mode: signing out only clears this browser; tickets on other devices stay valid until they expire."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.header"
+msgid "SmartHTTPAuth Admin"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.nav.overview"
+msgid "Overview"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.nav.sessions"
+msgid "Sessions"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.nav.users"
+msgid "Users"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.nav.audit"
+msgid "Audit"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.nav.config"
+msgid "Config"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.title"
+msgid "Error"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.request_failed"
+msgid "Request failed."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.heading"
+msgid "Overview"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.config_file"
+msgid "Config file"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.sites_dir"
+msgid "Sites directory"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.data_dir"
+msgid "Data directory"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.auth_listen"
+msgid "Auth listener"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.active_sessions"
+msgid "Active sessions"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.reload"
+msgid "Reload config"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.reload_hint"
+msgid "Only replaces the service; listener address changes need a process restart."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.sites"
+msgid "Sites"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.mode"
+msgid "Mode"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.namespace"
+msgid "Namespace"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.enforcement"
+msgid "Enforcement"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.default_threshold"
+msgid "Default threshold"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.heading"
+msgid "Sessions"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.hint"
+msgid "Latest 200, ordered by last activity."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.site"
+msgid "Site"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.user"
+msgid "User"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.score"
+msgid "Score"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.factors"
+msgid "Factors"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.login_time"
+msgid "Login time"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.last_seen"
+msgid "Last seen"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.absolute_exp"
+msgid "Absolute expiry"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.revoke"
+msgid "Revoke"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.heading"
+msgid "Users"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.file_readonly"
+msgid "File-based namespaces are read-only."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.unsupported_store"
+msgid "This namespace does not support management operations."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.username"
+msgid "Username"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.groups"
+msgid "Groups"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.status"
+msgid "Status"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.actions"
+msgid "Actions"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.disabled"
+msgid "Disabled"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.active"
+msgid "Active"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.new_password"
+msgid "New password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.change_password"
+msgid "Change password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.enable"
+msgid "Enable"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.disable"
+msgid "Disable"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.reset_totp"
+msgid "Reset TOTP"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.create"
+msgid "Create user"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.password"
+msgid "Password"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.groups_field"
+msgid "Groups (comma separated)"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.users.create_submit"
+msgid "Create"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.heading"
+msgid "Audit"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.hint"
+msgid "Latest 200 entries."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.time"
+msgid "Time"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.event"
+msgid "Event"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.outcome"
+msgid "Outcome"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.audit.detail"
+msgid "Detail"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.heading"
+msgid "Config"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.file"
+msgid "File"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit"
+msgid "Edit"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit_heading"
+msgid "Edit {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.validate_only"
+msgid "Validate only"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.validate_save"
+msgid "Validate and save"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.sandbox_hint"
+msgid "The whole config is loaded in a sandbox before saving; a failed validation writes nothing."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit_title"
+msgid "Edit config"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.resolve_path"
+msgid "Cannot resolve path: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.not_allowed"
+msgid "Only the main config or sites.d/*.toml may be edited: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.sensitive_key"
+msgid "This file changes a sensitive key {} (path, listener, or credential). To allow it, set server.admin_allow_sensitive_changes = true in the config and restart."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.list_separator"
+msgid "; "
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.reloaded"
+msgid "Configuration reloaded."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.session_revoked"
+msgid "Session revoked."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.session_not_found"
+msgid "Session not found."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.revoke_session"
+msgid "Revoke this session?"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.namespace"
+msgid "Unknown or read-only namespace: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.empty_credentials"
+msgid "Username and password are required."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_created"
+msgid "User created: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.user_exists"
+msgid "User already exists: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.disable_user"
+msgid "Disable this user? Existing sessions stay valid for now."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.reset_totp"
+msgid "Reset this user's TOTP and recovery codes?"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.user_not_found"
+msgid "User not found: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.password_too_short"
+msgid "Password is too short."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.password_updated"
+msgid "Password updated."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.update_password_failed"
+msgid "Failed to update the password."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_disabled"
+msgid "User disabled."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_enabled"
+msgid "User enabled."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.update_status_failed"
+msgid "Failed to update the user status."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.totp_reset"
+msgid "TOTP and recovery codes reset."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.validated"
+msgid "Validation passed; not written yet."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.backup_failed"
+msgid "Could not back up the current file: {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.reload_failed_restored"
+msgid "Reload failed; restored the previous content."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.error.restore_failed_hint"
+msgid " (but restoring the file failed; check manually)"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.notice.saved_reloaded"
+msgid "Saved and reloaded."
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.title"
+msgid "Please confirm"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.heading"
+msgid "Please confirm"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.submit"
+msgid "Confirm"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.cancel"
+msgid "Cancel"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "email.otp.subject"
+msgid "Sign-in code - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "email.otp.body"
+msgid "Your verification code is {}; it expires in 10 minutes.\n\nIf you did not try to sign in, ignore this message.\n"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "email.reset.subject"
+msgid "Reset password - {}"
+msgstr ""
+
+#: src/i18n.cpp
+msgctxt "email.reset.body"
+msgid "Open the link below to reset your password. It is valid for 10 minutes and can be used once:\n{}\n\nIf you did not request a reset, ignore this message.\n"
+msgstr ""

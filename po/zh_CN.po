@@ -1,0 +1,1209 @@
+# SmartHTTPAuth translations (zh_CN).
+# Copyright (C) 2026 SmartHTTPAuth contributors
+# This file is distributed under the same license as the project.
+#
+# Generated initially from the source table; Weblate maintains this file.
+msgid ""
+msgstr ""
+"Project-Id-Version: smart-http-auth 0.1.3\n"
+"Report-Msgid-Bugs-To: https://github.com/Jianyin-Li/SmartHTTPAuth/issues\n"
+"POT-Creation-Date: 2026-12-29 00:00+0000\n"
+"PO-Revision-Date: 2026-12-29 00:00+0000\n"
+"Last-Translator: Chinese (Simplified) <i18n-zh@sparkorg.dpdns.org>\n"
+"Language-Team: Chinese (Simplified) <i18n-zh@sparkorg.dpdns.org>\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"X-Generator: scripts/i18n_extract.py\n"
+
+#: src/i18n.cpp
+msgctxt "common.back"
+msgid "Back"
+msgstr "返回"
+
+#: src/i18n.cpp
+msgctxt "common.logout"
+msgid "Sign out"
+msgstr "退出登录"
+
+#: src/i18n.cpp
+msgctxt "common.too_many_attempts"
+msgid "Too many attempts, try again later."
+msgstr "尝试次数过多，请稍后再试"
+
+#: src/i18n.cpp
+msgctxt "login.title"
+msgid "Sign in - {}"
+msgstr "登录 - {}"
+
+#: src/i18n.cpp
+msgctxt "login.username"
+msgid "Username"
+msgstr "用户名"
+
+#: src/i18n.cpp
+msgctxt "login.password"
+msgid "Password"
+msgstr "密码"
+
+#: src/i18n.cpp
+msgctxt "login.remember"
+msgid "Remember me (30 days)"
+msgstr "记住我（30 天）"
+
+#: src/i18n.cpp
+msgctxt "login.submit"
+msgid "Sign in"
+msgstr "登录"
+
+#: src/i18n.cpp
+msgctxt "login.forgot"
+msgid "Forgot password?"
+msgstr "忘记密码？"
+
+#: src/i18n.cpp
+msgctxt "login.error.rate_limited"
+msgid "Too many attempts, try again later."
+msgstr "尝试次数过多，请稍后再试"
+
+#: src/i18n.cpp
+msgctxt "login.error.disabled"
+msgid "This account has been disabled."
+msgstr "账号已被禁用"
+
+#: src/i18n.cpp
+msgctxt "login.error.invalid"
+msgid "Wrong username or password."
+msgstr "用户名或密码错误"
+
+#: src/i18n.cpp
+msgctxt "login.webauthn.unsupported"
+msgid "This browser does not support passkeys."
+msgstr "此浏览器不支持通行密钥。"
+
+#: src/i18n.cpp
+msgctxt "login.webauthn.failed"
+msgid "The operation was cancelled or failed: "
+msgstr "操作已取消或失败："
+
+#: src/i18n.cpp
+msgctxt "csrf.title"
+msgid "Request rejected"
+msgstr "请求被拒绝"
+
+#: src/i18n.cpp
+msgctxt "csrf.error"
+msgid "This form has expired or came from another site. Please go back and try again."
+msgstr "表单已过期或来自其他站点，请返回后重新提交。"
+
+#: src/i18n.cpp
+msgctxt "stepup.error.invalid"
+msgid "Incorrect code."
+msgstr "验证码不正确"
+
+#: src/i18n.cpp
+msgctxt "stepup.error.replayed"
+msgid "This code has already been used. Wait for the next code."
+msgstr "验证码已被使用，请等待下一个验证码"
+
+#: src/i18n.cpp
+msgctxt "stepup.error.not_configured"
+msgid "This verification method is not enabled for this site."
+msgstr "该站点未启用此验证方式"
+
+#: src/i18n.cpp
+msgctxt "stepup.error.internal"
+msgid "Internal server error."
+msgstr "服务器内部错误"
+
+#: src/i18n.cpp
+msgctxt "reset.page_title"
+msgid "Reset password - {}"
+msgstr "重置密码 - {}"
+
+#: src/i18n.cpp
+msgctxt "reset.forgot.hint"
+msgid "Enter your username or verified e-mail address and we will send a one-time reset link."
+msgstr "输入用户名或已验证的邮箱，我们会发送一次性重置链接。"
+
+#: src/i18n.cpp
+msgctxt "reset.identifier_label"
+msgid "Username or e-mail"
+msgstr "用户名或邮箱"
+
+#: src/i18n.cpp
+msgctxt "reset.send_link"
+msgid "Send link"
+msgstr "发送重置链接"
+
+#: src/i18n.cpp
+msgctxt "reset.sent"
+msgid "If the account exists, a reset link has been sent."
+msgstr "如果该账号存在，重置邮件已经发送。请查收邮箱。"
+
+#: src/i18n.cpp
+msgctxt "reset.rate_limited"
+msgid "Too many requests, try again later."
+msgstr "请求过于频繁，请稍后再试。"
+
+#: src/i18n.cpp
+msgctxt "reset.not_configured"
+msgid "E-mail reset is not available on this site."
+msgstr "本站未启用邮件重置。"
+
+#: src/i18n.cpp
+msgctxt "reset.send_failed"
+msgid "Could not send the message, try again."
+msgstr "邮件发送失败，请稍后再试。"
+
+#: src/i18n.cpp
+msgctxt "reset.send_again"
+msgid "Send again"
+msgstr "再次发送"
+
+#: src/i18n.cpp
+msgctxt "reset.invalid_link"
+msgid "This link is invalid or has expired."
+msgstr "链接无效或已过期。"
+
+#: src/i18n.cpp
+msgctxt "reset.request_new"
+msgid "Request a new link."
+msgstr "请重新申请重置链接。"
+
+#: src/i18n.cpp
+msgctxt "reset.new_password"
+msgid "New password"
+msgstr "新密码"
+
+#: src/i18n.cpp
+msgctxt "reset.confirm_password"
+msgid "Confirm password"
+msgstr "确认密码"
+
+#: src/i18n.cpp
+msgctxt "reset.update_password"
+msgid "Update password"
+msgstr "更新密码"
+
+#: src/i18n.cpp
+msgctxt "reset.password_mismatch"
+msgid "The passwords do not match."
+msgstr "两次输入的密码不一致。"
+
+#: src/i18n.cpp
+msgctxt "reset.password_updated"
+msgid "Password updated and other sessions were revoked. Please sign in again."
+msgstr "密码已更新，其他登录会话已失效。请返回站点重新登录。"
+
+#: src/i18n.cpp
+msgctxt "reset.too_short"
+msgid "The password is too short."
+msgstr "密码太短。"
+
+#: src/i18n.cpp
+msgctxt "mfa.title"
+msgid "Two-factor authentication - {}"
+msgstr "二次验证 - {}"
+
+#: src/i18n.cpp
+msgctxt "mfa.heading"
+msgid "{} · Two-factor authentication"
+msgstr "{} · 二次验证"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.heading"
+msgid "Authenticator code"
+msgstr "验证器验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.label"
+msgid "6-digit code"
+msgstr "6 位验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.verify"
+msgid "Verify"
+msgstr "验证"
+
+#: src/i18n.cpp
+msgctxt "mfa.password"
+msgid "Password"
+msgstr "密码"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.heading"
+msgid "Bind authenticator"
+msgstr "绑定验证器"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.hint"
+msgid "Enter your password to begin."
+msgstr "输入密码以开始绑定。"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.enroll.submit"
+msgid "Start binding"
+msgstr "开始绑定"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.heading"
+msgid "Add the secret to your authenticator"
+msgstr "把密钥加入验证器"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.secret_hint"
+msgid "Enter the secret manually:"
+msgstr "手动输入密钥："
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.uri_hint"
+msgid "Or use the link:"
+msgstr "或使用链接："
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.label"
+msgid "6-digit code shown by the authenticator"
+msgstr "验证器显示的 6 位验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.totp.pending.submit"
+msgid "Confirm binding"
+msgstr "确认绑定"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.heading"
+msgid "Use a recovery code"
+msgstr "使用恢复码"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.left"
+msgid "{} left."
+msgstr "剩余 {} 个。"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.label"
+msgid "Recovery code"
+msgstr "恢复码"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.new.heading"
+msgid "Generate recovery codes"
+msgstr "生成恢复码"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.new.hint"
+msgid "Enter your password to generate 10 one-time recovery codes."
+msgstr "输入密码以生成 10 个一次性恢复码。"
+
+#: src/i18n.cpp
+msgctxt "mfa.generate"
+msgid "Generate"
+msgstr "生成"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.codes.heading"
+msgid "New recovery codes"
+msgstr "新的恢复码"
+
+#: src/i18n.cpp
+msgctxt "mfa.recovery.codes.hint"
+msgid "Save them now; each code can be used once."
+msgstr "请立即保存，每码只能用一次。"
+
+#: src/i18n.cpp
+msgctxt "mfa.email.heading"
+msgid "E-mail code"
+msgstr "邮件验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.email.no_mailbox"
+msgid "This account has no e-mail address; contact the administrator."
+msgstr "该账号还没有绑定邮箱，请联系管理员。"
+
+#: src/i18n.cpp
+msgctxt "mfa.email.sent_hint"
+msgid "The code will be sent to {} and is valid for 10 minutes."
+msgstr "验证码会发送到 {}，10 分钟内有效。"
+
+#: src/i18n.cpp
+msgctxt "mfa.email.send"
+msgid "Send code"
+msgstr "发送验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.email.label"
+msgid "6-digit code from the e-mail"
+msgstr "邮件中的 6 位验证码"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.heading"
+msgid "Passkeys"
+msgstr "通行密钥"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.follow_hint"
+msgid "Complete the passkey operation in your browser."
+msgstr "请按浏览器的提示完成通行密钥操作。"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.waiting"
+msgid "Waiting for passkey…"
+msgstr "正在等待通行密钥…"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.bound_count"
+msgid "{} passkey(s) are bound to this domain."
+msgstr "该域名下已绑定 {} 个通行密钥。"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.verify"
+msgid "Verify with a passkey"
+msgstr "使用通行密钥验证"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.enroll_hint"
+msgid "Enter your password to bind a passkey for future two-factor authentication."
+msgstr "输入密码后绑定通行密钥，用于以后的二次验证。"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.label"
+msgid "Name (optional)"
+msgstr "名称（可选）"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.placeholder"
+msgid "e.g. laptop fingerprint"
+msgstr "例如：笔记本指纹"
+
+#: src/i18n.cpp
+msgctxt "mfa.webauthn.enroll_submit"
+msgid "Bind passkey"
+msgstr "绑定通行密钥"
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.heading"
+msgid "Third-party accounts"
+msgstr "第三方账号"
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.hint"
+msgid "Bind a third-party account to use it as a second factor."
+msgstr "绑定第三方账号后，可以把它作为二次验证方式。"
+
+#: src/i18n.cpp
+msgctxt "mfa.oauth.bind"
+msgid "Bind {}"
+msgstr "绑定 {}"
+
+#: src/i18n.cpp
+msgctxt "mfa.no_methods"
+msgid "No second-factor method is available for this site; contact the administrator."
+msgstr "该站点没有可用的二次验证方式，请联系管理员。"
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.step_up_higher"
+msgid "Verification succeeded, but the target path requires a higher verification level."
+msgstr "验证通过，但目标路径还需要更高的验证等级。"
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.email_sent"
+msgid "A code has been sent to {}."
+msgstr "验证码已发送到 {}。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_cooldown"
+msgid "A code was sent recently; check your inbox or try again later."
+msgstr "刚刚已经发送过验证码，请检查邮箱或稍后再试。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_rate_limited"
+msgid "Too many messages, try again later."
+msgstr "发送次数过多，请稍后再试。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_not_configured"
+msgid "E-mail codes are not enabled for this site."
+msgstr "该站点未启用邮件验证码。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.email_send_failed"
+msgid "Could not send the code; contact the administrator."
+msgstr "验证码发送失败，请联系管理员。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.totp_rebind_step_up"
+msgid "An authenticator is already bound; complete verification with the existing authenticator before binding again."
+msgstr "已绑定验证器；请先完成一次现有验证器的验证后再重新绑定"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.enroll_begin_failed"
+msgid "Could not start binding."
+msgstr "无法开始绑定"
+
+#: src/i18n.cpp
+msgctxt "mfa.notice.totp_bound"
+msgid "Authenticator bound."
+msgstr "验证器绑定成功。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_no_credentials"
+msgid "No passkey is bound to this domain; bind one first."
+msgstr "该域名下还没有绑定通行密钥，请先绑定。"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_begin_assert_failed"
+msgid "Could not start passkey verification."
+msgstr "无法开始通行密钥验证"
+
+#: src/i18n.cpp
+msgctxt "mfa.error.webauthn_assert_failed"
+msgid "Passkey verification failed, please try again."
+msgstr "通行密钥验证失败，请重试。"
+
+#: src/i18n.cpp
+msgctxt "manage.title"
+msgid "Account management - {}"
+msgstr "账号管理 - {}"
+
+#: src/i18n.cpp
+msgctxt "manage.heading"
+msgid "{} · Account management"
+msgstr "{} · 账号管理"
+
+#: src/i18n.cpp
+msgctxt "manage.score"
+msgid "{} · Current score {}"
+msgstr "{} · 当前积分 {}"
+
+#: src/i18n.cpp
+msgctxt "manage.change_password.heading"
+msgid "Change password"
+msgstr "修改密码"
+
+#: src/i18n.cpp
+msgctxt "manage.old_password"
+msgid "Current password"
+msgstr "原密码"
+
+#: src/i18n.cpp
+msgctxt "manage.new_password"
+msgid "New password"
+msgstr "新密码"
+
+#: src/i18n.cpp
+msgctxt "manage.confirm_password"
+msgid "Confirm new password"
+msgstr "确认新密码"
+
+#: src/i18n.cpp
+msgctxt "manage.logout_others"
+msgid "Sign out other devices (unchecked by default)"
+msgstr "退出其他设备（默认不勾选）"
+
+#: src/i18n.cpp
+msgctxt "manage.update_password"
+msgid "Update password"
+msgstr "更新密码"
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.heading"
+msgid "Unbind authenticator"
+msgstr "解绑验证器"
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.hint"
+msgid "After unbinding you must bind it again to use TOTP."
+msgstr "解绑后需要重新绑定才能使用 TOTP。"
+
+#: src/i18n.cpp
+msgctxt "manage.unbind_totp.submit"
+msgid "Unbind TOTP"
+msgstr "解绑 TOTP"
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.heading"
+msgid "Recovery codes"
+msgstr "恢复码"
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.left"
+msgid "{} left. Regenerating invalidates all old recovery codes."
+msgstr "当前剩余 {} 个。重新生成会让所有旧恢复码失效。"
+
+#: src/i18n.cpp
+msgctxt "manage.recovery.regenerate"
+msgid "Regenerate recovery codes"
+msgstr "重新生成恢复码"
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.heading"
+msgid "Passkeys"
+msgstr "通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.follow_hint"
+msgid "Complete the passkey binding in your browser."
+msgstr "请按浏览器的提示完成通行密钥绑定。"
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.placeholder"
+msgid "e.g. phone"
+msgstr "例如：手机"
+
+#: src/i18n.cpp
+msgctxt "manage.webauthn.enroll_submit"
+msgid "Bind new passkey"
+msgstr "绑定新的通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.bound_at"
+msgid "Bound at {}"
+msgstr "绑定于 {}"
+
+#: src/i18n.cpp
+msgctxt "manage.last_used"
+msgid "Last used {}"
+msgstr "最近使用 {}"
+
+#: src/i18n.cpp
+msgctxt "manage.remove_passkey"
+msgid "Remove this passkey"
+msgstr "移除这个通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.hint"
+msgid "Bind a third-party account to use it as a second factor when signing in."
+msgstr "绑定第三方账号后，可以把它作为登录时的二次验证方式。"
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.auto_linked"
+msgid "Automatically linked"
+msgstr "自动关联"
+
+#: src/i18n.cpp
+msgctxt "manage.oauth.unlink"
+msgid "Unlink {}"
+msgstr "解绑 {}"
+
+#: src/i18n.cpp
+msgctxt "manage.back"
+msgid "Back"
+msgstr "返回"
+
+#: src/i18n.cpp
+msgctxt "manage.error.password_mismatch"
+msgid "The new passwords do not match."
+msgstr "两次输入的新密码不一致"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.password_updated"
+msgid "Password updated."
+msgstr "密码已更新。"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.password_updated_revoked"
+msgid "Password updated and signed out of {} other device(s)."
+msgstr "密码已更新，并退出了 {} 个其他设备。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.old_password"
+msgid "Current password is incorrect."
+msgstr "原密码错误"
+
+#: src/i18n.cpp
+msgctxt "manage.error.new_password_too_short"
+msgid "The new password is too short."
+msgstr "新密码太短"
+
+#: src/i18n.cpp
+msgctxt "manage.error.update_password_failed"
+msgid "Could not update the password."
+msgstr "无法更新密码"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.totp_unbound"
+msgid "Authenticator unbound."
+msgstr "验证器已解绑。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.password_wrong"
+msgid "Incorrect password."
+msgstr "密码错误"
+
+#: src/i18n.cpp
+msgctxt "manage.error.unbind_totp_failed"
+msgid "Could not unbind the authenticator."
+msgstr "无法解绑验证器"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.recovery_regenerated"
+msgid "New recovery codes generated; all old recovery codes are invalid."
+msgstr "已生成新的恢复码，旧的恢复码全部失效。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.regenerate_recovery_failed"
+msgid "Could not generate recovery codes."
+msgstr "无法生成恢复码"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.oauth_unlinked"
+msgid "Third-party account unlinked."
+msgstr "第三方账号已解绑。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.oauth_not_found"
+msgid "Incorrect password or the link does not exist."
+msgstr "密码错误或该绑定不存在"
+
+#: src/i18n.cpp
+msgctxt "manage.error.unlink_oauth_failed"
+msgid "Could not unlink the third-party account."
+msgstr "无法解绑第三方账号"
+
+#: src/i18n.cpp
+msgctxt "manage.error.step_up_required"
+msgid "Another factor is already bound; complete verification with an existing factor before adding a passkey."
+msgstr "已绑定其他因子；请先完成一次现有因子的验证后再添加通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_begin_failed"
+msgid "Could not start binding the passkey."
+msgstr "无法开始绑定通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.webauthn_bound"
+msgid "Passkey bound."
+msgstr "通行密钥已绑定。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_bind_failed"
+msgid "Passkey binding failed, please try again."
+msgstr "通行密钥绑定失败，请重试。"
+
+#: src/i18n.cpp
+msgctxt "manage.notice.webauthn_removed"
+msgid "Passkey removed."
+msgstr "通行密钥已移除。"
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_not_found"
+msgid "Incorrect password or the passkey does not exist."
+msgstr "密码错误或通行密钥不存在"
+
+#: src/i18n.cpp
+msgctxt "manage.error.webauthn_remove_failed"
+msgid "Could not remove the passkey."
+msgstr "无法移除通行密钥"
+
+#: src/i18n.cpp
+msgctxt "manage.error.unknown_action"
+msgid "Unknown action."
+msgstr "未知操作"
+
+#: src/i18n.cpp
+msgctxt "logout.page_title"
+msgid "Sign out"
+msgstr "退出登录"
+
+#: src/i18n.cpp
+msgctxt "logout.confirm"
+msgid "Are you sure you want to sign out of {}?"
+msgstr "确定要退出登录吗？站点：{}？"
+
+#: src/i18n.cpp
+msgctxt "logout.ticket_hint"
+msgid "Ticket mode: signing out only clears this browser; tickets on other devices stay valid until they expire."
+msgstr "票据模式：退出只会清除本浏览器的 Cookie，其他设备上的票据在有效期内仍然可用。"
+
+#: src/i18n.cpp
+msgctxt "admin.header"
+msgid "SmartHTTPAuth Admin"
+msgstr "SmartHTTPAuth 管理端"
+
+#: src/i18n.cpp
+msgctxt "admin.nav.overview"
+msgid "Overview"
+msgstr "总览"
+
+#: src/i18n.cpp
+msgctxt "admin.nav.sessions"
+msgid "Sessions"
+msgstr "会话"
+
+#: src/i18n.cpp
+msgctxt "admin.nav.users"
+msgid "Users"
+msgstr "用户"
+
+#: src/i18n.cpp
+msgctxt "admin.nav.audit"
+msgid "Audit"
+msgstr "审计"
+
+#: src/i18n.cpp
+msgctxt "admin.nav.config"
+msgid "Config"
+msgstr "配置"
+
+#: src/i18n.cpp
+msgctxt "admin.error.title"
+msgid "Error"
+msgstr "错误"
+
+#: src/i18n.cpp
+msgctxt "admin.error.request_failed"
+msgid "Request failed."
+msgstr "请求失败。"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.heading"
+msgid "Overview"
+msgstr "总览"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.config_file"
+msgid "Config file"
+msgstr "配置文件"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.sites_dir"
+msgid "Sites directory"
+msgstr "站点目录"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.data_dir"
+msgid "Data directory"
+msgstr "数据目录"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.auth_listen"
+msgid "Auth listener"
+msgstr "认证监听"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.active_sessions"
+msgid "Active sessions"
+msgstr "活跃会话数"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.reload"
+msgid "Reload config"
+msgstr "重新加载配置"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.reload_hint"
+msgid "Only replaces the service; listener address changes need a process restart."
+msgstr "只会替换服务；监听地址的改动需要重启进程。"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.sites"
+msgid "Sites"
+msgstr "站点"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.mode"
+msgid "Mode"
+msgstr "模式"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.namespace"
+msgid "Namespace"
+msgstr "命名空间"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.enforcement"
+msgid "Enforcement"
+msgstr "执行方式"
+
+#: src/i18n.cpp
+msgctxt "admin.dashboard.default_threshold"
+msgid "Default threshold"
+msgstr "默认阈值"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.heading"
+msgid "Sessions"
+msgstr "会话"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.hint"
+msgid "Latest 200, ordered by last activity."
+msgstr "最近 200 条，按最后活动时间排序。"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.site"
+msgid "Site"
+msgstr "站点"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.user"
+msgid "User"
+msgstr "用户"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.score"
+msgid "Score"
+msgstr "分值"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.factors"
+msgid "Factors"
+msgstr "因子"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.login_time"
+msgid "Login time"
+msgstr "登录时间"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.last_seen"
+msgid "Last seen"
+msgstr "最后活动"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.absolute_exp"
+msgid "Absolute expiry"
+msgstr "绝对过期"
+
+#: src/i18n.cpp
+msgctxt "admin.sessions.revoke"
+msgid "Revoke"
+msgstr "踢出"
+
+#: src/i18n.cpp
+msgctxt "admin.users.heading"
+msgid "Users"
+msgstr "用户"
+
+#: src/i18n.cpp
+msgctxt "admin.users.file_readonly"
+msgid "File-based namespaces are read-only."
+msgstr "文件型命名空间为只读。"
+
+#: src/i18n.cpp
+msgctxt "admin.users.unsupported_store"
+msgid "This namespace does not support management operations."
+msgstr "该命名空间不支持管理操作。"
+
+#: src/i18n.cpp
+msgctxt "admin.users.username"
+msgid "Username"
+msgstr "用户名"
+
+#: src/i18n.cpp
+msgctxt "admin.users.groups"
+msgid "Groups"
+msgstr "组"
+
+#: src/i18n.cpp
+msgctxt "admin.users.status"
+msgid "Status"
+msgstr "状态"
+
+#: src/i18n.cpp
+msgctxt "admin.users.actions"
+msgid "Actions"
+msgstr "操作"
+
+#: src/i18n.cpp
+msgctxt "admin.users.disabled"
+msgid "Disabled"
+msgstr "已禁用"
+
+#: src/i18n.cpp
+msgctxt "admin.users.active"
+msgid "Active"
+msgstr "正常"
+
+#: src/i18n.cpp
+msgctxt "admin.users.new_password"
+msgid "New password"
+msgstr "新密码"
+
+#: src/i18n.cpp
+msgctxt "admin.users.change_password"
+msgid "Change password"
+msgstr "改密"
+
+#: src/i18n.cpp
+msgctxt "admin.users.enable"
+msgid "Enable"
+msgstr "启用"
+
+#: src/i18n.cpp
+msgctxt "admin.users.disable"
+msgid "Disable"
+msgstr "禁用"
+
+#: src/i18n.cpp
+msgctxt "admin.users.reset_totp"
+msgid "Reset TOTP"
+msgstr "重置 TOTP"
+
+#: src/i18n.cpp
+msgctxt "admin.users.create"
+msgid "Create user"
+msgstr "新建用户"
+
+#: src/i18n.cpp
+msgctxt "admin.users.password"
+msgid "Password"
+msgstr "密码"
+
+#: src/i18n.cpp
+msgctxt "admin.users.groups_field"
+msgid "Groups (comma separated)"
+msgstr "组（逗号分隔）"
+
+#: src/i18n.cpp
+msgctxt "admin.users.create_submit"
+msgid "Create"
+msgstr "创建"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.heading"
+msgid "Audit"
+msgstr "审计"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.hint"
+msgid "Latest 200 entries."
+msgstr "最近 200 条。"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.time"
+msgid "Time"
+msgstr "时间"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.event"
+msgid "Event"
+msgstr "事件"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.outcome"
+msgid "Outcome"
+msgstr "结果"
+
+#: src/i18n.cpp
+msgctxt "admin.audit.detail"
+msgid "Detail"
+msgstr "详情"
+
+#: src/i18n.cpp
+msgctxt "admin.config.heading"
+msgid "Config"
+msgstr "配置"
+
+#: src/i18n.cpp
+msgctxt "admin.config.file"
+msgid "File"
+msgstr "文件"
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit"
+msgid "Edit"
+msgstr "编辑"
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit_heading"
+msgid "Edit {}"
+msgstr "编辑 {}"
+
+#: src/i18n.cpp
+msgctxt "admin.config.validate_only"
+msgid "Validate only"
+msgstr "仅校验"
+
+#: src/i18n.cpp
+msgctxt "admin.config.validate_save"
+msgid "Validate and save"
+msgstr "校验并保存"
+
+#: src/i18n.cpp
+msgctxt "admin.config.sandbox_hint"
+msgid "The whole config is loaded in a sandbox before saving; a failed validation writes nothing."
+msgstr "保存前会在沙箱中加载整份配置；校验失败不会写文件。"
+
+#: src/i18n.cpp
+msgctxt "admin.config.edit_title"
+msgid "Edit config"
+msgstr "编辑配置"
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.resolve_path"
+msgid "Cannot resolve path: {}"
+msgstr "无法解析路径: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.not_allowed"
+msgid "Only the main config or sites.d/*.toml may be edited: {}"
+msgstr "只允许编辑主配置或 sites.d/*.toml: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.config.error.sensitive_key"
+msgid "This file changes a sensitive key {} (path, listener, or credential). To allow it, set server.admin_allow_sensitive_changes = true in the config and restart."
+msgstr "该文件会改动敏感键 {}（路径、监听地址或凭据）。如需允许，请先在配置中设置 server.admin_allow_sensitive_changes = true 并重启。"
+
+#: src/i18n.cpp
+msgctxt "admin.list_separator"
+msgid "; "
+msgstr "；"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.reloaded"
+msgid "Configuration reloaded."
+msgstr "配置已重新加载。"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.session_revoked"
+msgid "Session revoked."
+msgstr "会话已踢出。"
+
+#: src/i18n.cpp
+msgctxt "admin.error.session_not_found"
+msgid "Session not found."
+msgstr "找不到该会话。"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.revoke_session"
+msgid "Revoke this session?"
+msgstr "确定要踢出该会话吗？"
+
+#: src/i18n.cpp
+msgctxt "admin.error.namespace"
+msgid "Unknown or read-only namespace: {}"
+msgstr "未知或只读的命名空间: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.error.empty_credentials"
+msgid "Username and password are required."
+msgstr "用户名和密码不能为空"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_created"
+msgid "User created: {}"
+msgstr "已创建用户 {}"
+
+#: src/i18n.cpp
+msgctxt "admin.error.user_exists"
+msgid "User already exists: {}"
+msgstr "用户已存在: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.disable_user"
+msgid "Disable this user? Existing sessions stay valid for now."
+msgstr "确定要禁用该用户吗？现有会话不会立即失效。"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.reset_totp"
+msgid "Reset this user's TOTP and recovery codes?"
+msgstr "确定要重置该用户的 TOTP 与恢复码吗？"
+
+#: src/i18n.cpp
+msgctxt "admin.error.user_not_found"
+msgid "User not found: {}"
+msgstr "找不到用户: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.error.password_too_short"
+msgid "Password is too short."
+msgstr "密码太短"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.password_updated"
+msgid "Password updated."
+msgstr "已更新密码"
+
+#: src/i18n.cpp
+msgctxt "admin.error.update_password_failed"
+msgid "Failed to update the password."
+msgstr "更新密码失败"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_disabled"
+msgid "User disabled."
+msgstr "已禁用用户"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.user_enabled"
+msgid "User enabled."
+msgstr "已启用用户"
+
+#: src/i18n.cpp
+msgctxt "admin.error.update_status_failed"
+msgid "Failed to update the user status."
+msgstr "更新用户状态失败"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.totp_reset"
+msgid "TOTP and recovery codes reset."
+msgstr "已重置 TOTP 与恢复码"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.validated"
+msgid "Validation passed; not written yet."
+msgstr "校验通过，尚未写入。"
+
+#: src/i18n.cpp
+msgctxt "admin.error.backup_failed"
+msgid "Could not back up the current file: {}"
+msgstr "无法备份当前文件: {}"
+
+#: src/i18n.cpp
+msgctxt "admin.error.reload_failed_restored"
+msgid "Reload failed; restored the previous content."
+msgstr "重新加载失败，已恢复为保存前的内容。"
+
+#: src/i18n.cpp
+msgctxt "admin.error.restore_failed_hint"
+msgid " (but restoring the file failed; check manually)"
+msgstr "（但恢复文件失败，请手工检查）"
+
+#: src/i18n.cpp
+msgctxt "admin.notice.saved_reloaded"
+msgid "Saved and reloaded."
+msgstr "已保存并重新加载。"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.title"
+msgid "Please confirm"
+msgstr "请确认"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.heading"
+msgid "Please confirm"
+msgstr "请确认"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.submit"
+msgid "Confirm"
+msgstr "确认"
+
+#: src/i18n.cpp
+msgctxt "admin.confirm.cancel"
+msgid "Cancel"
+msgstr "取消"
+
+#: src/i18n.cpp
+msgctxt "email.otp.subject"
+msgid "Sign-in code - {}"
+msgstr "登录验证码 - {}"
+
+#: src/i18n.cpp
+msgctxt "email.otp.body"
+msgid "Your verification code is {}; it expires in 10 minutes.\n\nIf you did not try to sign in, ignore this message.\n"
+msgstr "你的验证码是 {}，10 分钟内有效。\n\n如果不是你本人操作，请忽略此邮件。\n"
+
+#: src/i18n.cpp
+msgctxt "email.reset.subject"
+msgid "Reset password - {}"
+msgstr "重置密码 - {}"
+
+#: src/i18n.cpp
+msgctxt "email.reset.body"
+msgid "Open the link below to reset your password. It is valid for 10 minutes and can be used once:\n{}\n\nIf you did not request a reset, ignore this message.\n"
+msgstr "请打开下面的链接重置密码，链接 10 分钟内有效且只能使用一次：\n{}\n\n如果不是你本人操作，请忽略此邮件。\n"

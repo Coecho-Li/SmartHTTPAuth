@@ -268,6 +268,14 @@ void test_login_flow() {
     check(header(page, http::field::cache_control) == "no-store",
           "the login page must not be cached");
 
+    const auto english_page =
+        send(target, http::verb::get, "/auth/login?rd=%2Fprivate", "",
+             {{"Host", "blog.example"}, {"Accept-Language", "en-US,en;q=0.9"}});
+    check(english_page.result() == http::status::ok, "English login page is served");
+    check(english_page.body().find("Remember me (30 days)") != std::string::npos &&
+              english_page.body().find("记住我") == std::string::npos,
+          "Accept-Language selects the English catalog");
+
     // Wrong password.
     const auto wrong = send(
         target, http::verb::post, "/auth/login",

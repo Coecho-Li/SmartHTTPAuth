@@ -39,13 +39,18 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git cmake ninja-build g++ nodejs libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev libpq-dev libssl-dev libboost-dev
+            ca-certificates git cmake ninja-build g++ nodejs python3 gettext libtomlplusplus-dev libargon2-dev libsqlite3-dev libmariadb-dev libpq-dev libssl-dev libboost-dev
           cmake --version
           ninja --version
           g++ --version | head -n 1
           node --version
 
       - uses: actions/checkout@v4
+
+      - name: Check translations
+        run: |
+          python3 scripts/i18n_extract.py --check
+          msgfmt --check -o /dev/null po/zh_CN.po
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo

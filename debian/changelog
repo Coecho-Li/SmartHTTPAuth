@@ -1,3 +1,12 @@
+smart-http-auth (0.1.3) trixie; urgency=medium
+
+  * Add runtime gettext PO catalogs for the web UI, admin console and
+    e-mail templates, with Accept-Language negotiation and automatic
+    discovery of new Weblate languages. Simplified Chinese remains the
+    default UI language and the source table provides English.
+
+ -- Jianyin Li <lixiaotumail@163.com>  Tue, 29 Dec 2026 12:00:00 +0800
+
 smart-http-auth (0.1.2) trixie; urgency=medium
 
   * Security hardening across auth, admin and proxy handling:

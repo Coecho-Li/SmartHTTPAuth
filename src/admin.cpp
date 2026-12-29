@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "crypto.hpp"
+#include "i18n.hpp"
 #include "metrics.hpp"
 #include "store_system.hpp"
 #include "store_users.hpp"
@@ -189,7 +190,9 @@ std::string format_time(std::int64_t ms) {
 
 std::string layout(std::string_view title, std::string_view notice, std::string_view error,
                    std::string_view body) {
-    std::string html = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    std::string html = "<!doctype html><html lang=\"" +
+                       escape(sha::i18n::language_code()) +
+                       "\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
     html += "<title>" + escape(title) + " - SmartHTTPAuth</title><style>";
     html += "body{font:14px/1.5 system-ui,sans-serif;margin:0;background:#f5f6f8;color:#222}";
@@ -206,9 +209,14 @@ std::string layout(std::string_view title, std::string_view notice, std::string_
     html += "textarea{width:100%;height:420px;font:13px/1.45 ui-monospace,monospace;border:1px solid #c3c9d0}";
     html += "button{padding:4px 10px;margin-right:4px;border:1px solid #9aa4b0;background:#fff;cursor:pointer}";
     html += "button.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}";
-    html += "</style></head><body><header><strong>SmartHTTPAuth 管理端</strong>";
-    html += "<a href=\"/\">总览</a><a href=\"/sessions\">会话</a><a href=\"/users\">用户</a>";
-    html += "<a href=\"/audit\">审计</a><a href=\"/config\">配置</a></header><main>";
+    html += "</style></head><body><header><strong>" +
+            escape(i18n::tr("admin.header")) + "</strong>";
+    html += "<a href=\"/\">" + escape(i18n::tr("admin.nav.overview")) +
+            "</a><a href=\"/sessions\">" + escape(i18n::tr("admin.nav.sessions")) +
+            "</a><a href=\"/users\">" + escape(i18n::tr("admin.nav.users")) +
+            "</a><a href=\"/audit\">" + escape(i18n::tr("admin.nav.audit")) +
+            "</a><a href=\"/config\">" + escape(i18n::tr("admin.nav.config")) +
+            "</a></header><main>";
     if (!notice.empty()) {
         html += "<div class=\"notice\">" + escape(notice) + "</div>";
     }
@@ -247,7 +255,9 @@ http::response<http::string_body> page(unsigned version, std::string_view title,
 
 http::response<http::string_body> error_page(unsigned version, http::status status,
                                              std::string_view message) {
-    return make_response(status, version, layout("错误", "", message, "<p>请求失败。</p>"),
+    return make_response(status, version,
+                         layout(i18n::tr("admin.error.title"), "", message,
+                                "<p>" + escape(i18n::tr("admin.error.request_failed")) + "</p>"),
                          "text/html; charset=utf-8");
 }
 
@@ -312,7 +322,7 @@ std::optional<fs::path> resolve_editable(const fs::path& main_path, const fs::pa
     std::error_code code;
     const fs::path canonical_requested = fs::weakly_canonical(requested, code);
     if (code) {
-        *error = "无法解析路径: " + requested;
+        *error = i18n::trf("admin.config.error.resolve_path", requested);
         return std::nullopt;
     }
     const fs::path canonical_main = fs::weakly_canonical(main_path, code);
@@ -324,7 +334,7 @@ std::optional<fs::path> resolve_editable(const fs::path& main_path, const fs::pa
         canonical_requested.extension() == ".toml") {
         return canonical_requested;
     }
-    *error = "只允许编辑主配置或 sites.d/*.toml: " + requested;
+    *error = i18n::trf("admin.config.error.not_allowed", requested);
     return std::nullopt;
 }
 
@@ -628,6 +638,52 @@ http::response<http::string_body> redirect_with_message(std::string path, std::s
     return response;
 }
 
+std::string trim_ascii(std::string value) {
+    std::size_t begin = 0;
+    while (begin < value.size() &&
+           (value[begin] == ' ' || value[begin] == '\t' || value[begin] == '\r' ||
+            value[begin] == '\n')) {
+        ++begin;
+    }
+    std::size_t end = value.size();
+    while (end > begin &&
+           (value[end - 1] == ' ' || value[end - 1] == '\t' || value[end - 1] == '\r' ||
+            value[end - 1] == '\n')) {
+        --end;
+    }
+    return value.substr(begin, end - begin);
+}
+
+std::string admin_request_language(const http::request<http::string_body>& request,
+                                   std::string_view query) {
+    for (const auto& [key, value] : parse_form(query)) {
+        if (key == "lang") {
+            const std::string tag = i18n::normalize_language_tag(value);
+            if (!tag.empty()) return tag;
+        }
+    }
+    const std::string cookies = std::string(request[http::field::cookie]);
+    std::size_t start = 0;
+    while (start < cookies.size()) {
+        const std::size_t semicolon = cookies.find(';', start);
+        const std::string pair =
+            cookies.substr(start, semicolon == std::string::npos ? std::string::npos
+                                                                 : semicolon - start);
+        const std::size_t equals = pair.find('=');
+        if (equals != std::string::npos) {
+            if (trim_ascii(pair.substr(0, equals)) == "sha_lang") {
+                const std::string tag =
+                    i18n::normalize_language_tag(trim_ascii(pair.substr(equals + 1)));
+                if (!tag.empty()) return tag;
+            }
+        }
+        if (semicolon == std::string::npos) break;
+        start = semicolon + 1;
+    }
+    return i18n::negotiate_accept_language(
+        std::string(request[http::field::accept_language]));
+}
+
 }  // namespace
 
 bool is_loopback_listen(std::string_view listen) {
@@ -800,21 +856,29 @@ std::string Server::Impl::dashboard() {
     const auto service = manager_.service();
     const config::Config& config = service->config();
 
-    std::string body = "<h2>总览</h2><table>";
-    body += "<tr><th>配置文件</th><td>" + escape(manager_.config_path()) + "</td></tr>";
-    body += "<tr><th>站点目录</th><td>" + escape(config.sites_dir) + "</td></tr>";
-    body += "<tr><th>数据目录</th><td>" + escape(config.server.data_dir) + "</td></tr>";
-    body += "<tr><th>认证监听</th><td>" + escape(config.server.listen) + "</td></tr>";
-    body += "<tr><th>活跃会话数</th><td>" +
+    std::string body = "<h2>" + escape(i18n::tr("admin.dashboard.heading")) + "</h2><table>";
+    body += "<tr><th>" + escape(i18n::tr("admin.dashboard.config_file")) + "</th><td>" +
+            escape(manager_.config_path()) + "</td></tr>";
+    body += "<tr><th>" + escape(i18n::tr("admin.dashboard.sites_dir")) + "</th><td>" +
+            escape(config.sites_dir) + "</td></tr>";
+    body += "<tr><th>" + escape(i18n::tr("admin.dashboard.data_dir")) + "</th><td>" +
+            escape(config.server.data_dir) + "</td></tr>";
+    body += "<tr><th>" + escape(i18n::tr("admin.dashboard.auth_listen")) + "</th><td>" +
+            escape(config.server.listen) + "</td></tr>";
+    body += "<tr><th>" + escape(i18n::tr("admin.dashboard.active_sessions")) + "</th><td>" +
             std::to_string(service->system().count_sessions()) + "</td></tr>";
     body += "</table>";
 
     body += "<form class=\"inline\" method=\"post\" action=\"/reload\">"
-            "<button class=\"primary\" type=\"submit\">重新加载配置</button></form>";
-    body += "<p><muted>只会替换服务；监听地址的改动需要重启进程。</muted></p>";
+            "<button class=\"primary\" type=\"submit\">" +
+            escape(i18n::tr("admin.dashboard.reload")) + "</button></form>";
+    body += "<p><muted>" + escape(i18n::tr("admin.dashboard.reload_hint")) + "</muted></p>";
 
-    body += "<h3>站点</h3><table><tr><th>ID</th><th>模式</th><th>命名空间</th>"
-            "<th>执行方式</th><th>Host</th><th>默认阈值</th></tr>";
+    body += "<h3>" + escape(i18n::tr("admin.dashboard.sites")) +
+            "</h3><table><tr><th>ID</th><th>" + escape(i18n::tr("admin.dashboard.mode")) +
+            "</th><th>" + escape(i18n::tr("admin.dashboard.namespace")) + "</th><th>" +
+            escape(i18n::tr("admin.dashboard.enforcement")) + "</th><th>Host</th><th>" +
+            escape(i18n::tr("admin.dashboard.default_threshold")) + "</th></tr>";
     for (const config::Site& site : config.sites) {
         body += "<tr><td>" + escape(site.id) + "</td><td>" +
                 escape(config::to_string(site.mode)) + "</td><td>" + escape(site.ns) +
@@ -830,11 +894,17 @@ std::string Server::Impl::sessions_page() {
     const auto service = manager_.service();
     const auto sessions = service->system().list_sessions(200);
 
-    std::string body = "<h2>会话</h2>";
-    body += "<p><muted>最近 200 条，按最后活动时间排序。</muted></p>";
-    body += "<table><tr><th>ID</th><th>命名空间</th><th>站点</th><th>用户</th>"
-            "<th>分值</th><th>因子</th><th>登录时间</th><th>最后活动</th><th>绝对过期</th>"
-            "<th>IP</th><th></th></tr>";
+    std::string body = "<h2>" + escape(i18n::tr("admin.sessions.heading")) + "</h2>";
+    body += "<p><muted>" + escape(i18n::tr("admin.sessions.hint")) + "</muted></p>";
+    body += "<table><tr><th>ID</th><th>" + escape(i18n::tr("admin.dashboard.namespace")) +
+            "</th><th>" + escape(i18n::tr("admin.sessions.site")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.user")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.score")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.factors")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.login_time")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.last_seen")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.absolute_exp")) +
+            "</th><th>IP</th><th></th></tr>";
     for (const auto& session : sessions) {
         body += "<tr><td>" + escape(session.id.substr(0, 12)) + "…</td><td>" +
                 escape(session.ns) + "</td><td>" + escape(session.site) + "</td><td>" +
@@ -845,8 +915,8 @@ std::string Server::Impl::sessions_page() {
                 escape(format_time(session.absolute_exp)) + "</td><td>" + escape(session.ip) +
                 "</td><td><form class=\"inline\" method=\"post\" action=\"/sessions/revoke\">"
                 "<input type=\"hidden\" name=\"id\" value=\"" +
-                escape(session.id) +
-                "\"><button type=\"submit\">踢出</button></form></td></tr>";
+                escape(session.id) + "\"><button type=\"submit\">" +
+                escape(i18n::tr("admin.sessions.revoke")) + "</button></form></td></tr>";
     }
     body += "</table>";
     return body;
@@ -856,60 +926,73 @@ std::string Server::Impl::users_page() {
     const auto service = manager_.service();
     const config::Config& config = service->config();
 
-    std::string body = "<h2>用户</h2>";
+    std::string body = "<h2>" + escape(i18n::tr("admin.users.heading")) + "</h2>";
     for (const auto& [name, ns] : config.namespaces) {
         body += "<h3>" + escape(name) + " <muted>(" + escape(config::to_string(ns.store)) +
                 ")</muted></h3>";
         if (ns.store != config::Store::Sqlite && ns.store != config::Store::Mysql &&
             ns.store != config::Store::Postgres) {
-            body += "<p><muted>文件型命名空间为只读。</muted></p>";
+            body += "<p><muted>" + escape(i18n::tr("admin.users.file_readonly")) +
+                    "</muted></p>";
             continue;
         }
 
         auto* store = dynamic_cast<store::SqlUserStore*>(&service->source_for(name));
         if (store == nullptr) {
-            body += "<p><muted>该命名空间不支持管理操作。</muted></p>";
+            body += "<p><muted>" + escape(i18n::tr("admin.users.unsupported_store")) +
+                    "</muted></p>";
             continue;
         }
 
-        body += "<table><tr><th>用户名</th><th>ID</th><th>组</th><th>状态</th>"
-                "<th>操作</th></tr>";
+        body += "<table><tr><th>" + escape(i18n::tr("admin.users.username")) +
+                "</th><th>ID</th><th>" + escape(i18n::tr("admin.users.groups")) +
+                "</th><th>" + escape(i18n::tr("admin.users.status")) + "</th><th>" +
+                escape(i18n::tr("admin.users.actions")) + "</th></tr>";
         for (const auto& user : store->list()) {
             const std::string username = escape(user.username);
             body += "<tr><td>" + username + "</td><td>" + escape(user.id) + "</td><td>" +
                     escape(join(user.groups, ", ")) + "</td><td>" +
-                    (user.disabled ? "已禁用" : "正常") +
+                    escape(user.disabled ? i18n::tr("admin.users.disabled")
+                                         : i18n::tr("admin.users.active")) +
                     "</td><td>"
                     "<form class=\"inline\" method=\"post\" action=\"/users/passwd\">"
                     "<input type=\"hidden\" name=\"ns\" value=\"" +
                     escape(name) + "\"><input type=\"hidden\" name=\"username\" value=\"" +
-                    username +
-                    "\"><input type=\"password\" name=\"password\" placeholder=\"新密码\">"
-                    "<button type=\"submit\">改密</button></form>" +
+                    username + "\"><input type=\"password\" name=\"password\" placeholder=\"" +
+                    escape(i18n::tr("admin.users.new_password")) + "\">"
+                    "<button type=\"submit\">" +
+                    escape(i18n::tr("admin.users.change_password")) + "</button></form>" +
                     (user.disabled
                          ? "<form class=\"inline\" method=\"post\" action=\"/users/enable\">"
                            "<input type=\"hidden\" name=\"ns\" value=\"" +
                                escape(name) + "\"><input type=\"hidden\" name=\"username\" value=\"" +
-                               username + "\"><button type=\"submit\">启用</button></form>"
+                               username + "\"><button type=\"submit\">" +
+                               escape(i18n::tr("admin.users.enable")) + "</button></form>"
                          : "<form class=\"inline\" method=\"post\" action=\"/users/disable\">"
                            "<input type=\"hidden\" name=\"ns\" value=\"" +
                                escape(name) + "\"><input type=\"hidden\" name=\"username\" value=\"" +
-                               username + "\"><button type=\"submit\">禁用</button></form>") +
+                               username + "\"><button type=\"submit\">" +
+                               escape(i18n::tr("admin.users.disable")) + "</button></form>") +
                     "<form class=\"inline\" method=\"post\" action=\"/users/reset-totp\">"
                     "<input type=\"hidden\" name=\"ns\" value=\"" +
                     escape(name) + "\"><input type=\"hidden\" name=\"username\" value=\"" +
-                    username + "\"><button type=\"submit\">重置 TOTP</button></form>"
+                    username + "\"><button type=\"submit\">" +
+                    escape(i18n::tr("admin.users.reset_totp")) + "</button></form>"
                     "</td></tr>";
         }
         body += "</table>";
 
-        body += "<form method=\"post\" action=\"/users/add\"><strong>新建用户</strong> "
+        body += "<form method=\"post\" action=\"/users/add\"><strong>" +
+                escape(i18n::tr("admin.users.create")) + "</strong> "
                 "<input type=\"hidden\" name=\"ns\" value=\"" +
-                escape(name) +
-                "\"> 用户名 <input type=\"text\" name=\"username\" required> 密码 "
-                "<input type=\"password\" name=\"password\" required> 组（逗号分隔）"
-                " <input type=\"text\" name=\"groups\"> "
-                "<button class=\"primary\" type=\"submit\">创建</button></form>";
+                escape(name) + "\"> " + escape(i18n::tr("admin.users.username")) +
+                " <input type=\"text\" name=\"username\" required> " +
+                escape(i18n::tr("admin.users.password")) +
+                " <input type=\"password\" name=\"password\" required> " +
+                escape(i18n::tr("admin.users.groups_field")) + " "
+                "<input type=\"text\" name=\"groups\"> "
+                "<button class=\"primary\" type=\"submit\">" +
+                escape(i18n::tr("admin.users.create_submit")) + "</button></form>";
     }
     return body;
 }
@@ -918,9 +1001,15 @@ std::string Server::Impl::audit_page() {
     const auto service = manager_.service();
     const auto entries = service->system().recent_audit(200);
 
-    std::string body = "<h2>审计</h2><p><muted>最近 200 条。</muted></p>";
-    body += "<table><tr><th>时间</th><th>站点</th><th>命名空间</th><th>用户</th>"
-            "<th>事件</th><th>结果</th><th>IP</th><th>详情</th></tr>";
+    std::string body = "<h2>" + escape(i18n::tr("admin.audit.heading")) + "</h2><p><muted>" +
+                       escape(i18n::tr("admin.audit.hint")) + "</muted></p>";
+    body += "<table><tr><th>" + escape(i18n::tr("admin.audit.time")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.site")) + "</th><th>" +
+            escape(i18n::tr("admin.dashboard.namespace")) + "</th><th>" +
+            escape(i18n::tr("admin.sessions.user")) + "</th><th>" +
+            escape(i18n::tr("admin.audit.event")) + "</th><th>" +
+            escape(i18n::tr("admin.audit.outcome")) + "</th><th>IP</th><th>" +
+            escape(i18n::tr("admin.audit.detail")) + "</th></tr>";
     for (const auto& entry : entries) {
         body += "<tr><td>" + escape(format_time(entry.ts)) + "</td><td>" + escape(entry.site) +
                 "</td><td>" + escape(entry.ns) + "</td><td>" + escape(entry.username) +
@@ -936,10 +1025,11 @@ std::string Server::Impl::config_page() {
     const fs::path main_path(manager_.config_path());
     const fs::path sites_dir(service->config().sites_dir);
 
-    std::string body = "<h2>配置</h2>";
-    body += "<table><tr><th>文件</th><th></th></tr>";
+    std::string body = "<h2>" + escape(i18n::tr("admin.config.heading")) + "</h2>";
+    body += "<table><tr><th>" + escape(i18n::tr("admin.config.file")) + "</th><th></th></tr>";
     body += "<tr><td>" + escape(main_path.string()) + "</td><td><a href=\"/config/edit?file=" +
-            url_encode(main_path.string()) + "\">编辑</a></td></tr>";
+            url_encode(main_path.string()) + "\">" + escape(i18n::tr("admin.config.edit")) +
+            "</a></td></tr>";
 
     std::error_code code;
     std::vector<fs::path> files;
@@ -951,21 +1041,24 @@ std::string Server::Impl::config_page() {
     std::sort(files.begin(), files.end());
     for (const auto& file : files) {
         body += "<tr><td>" + escape(file.string()) + "</td><td><a href=\"/config/edit?file=" +
-                url_encode(file.string()) + "\">编辑</a></td></tr>";
+                url_encode(file.string()) + "\">" + escape(i18n::tr("admin.config.edit")) +
+                "</a></td></tr>";
     }
     body += "</table>";
     return body;
 }
 
 std::string Server::Impl::edit_page(const fs::path& file, const std::string& content) {
-    std::string body = "<h2>编辑 " + escape(file.string()) + "</h2>";
+    std::string body = "<h2>" + escape(i18n::trf("admin.config.edit_heading", file.string())) +
+                       "</h2>";
     body += "<form method=\"post\"><input type=\"hidden\" name=\"file\" value=\"" +
             escape(file.string()) + "\"><textarea name=\"content\">" + escape(content) +
             "</textarea><p>"
-            "<button type=\"submit\" formaction=\"/config/validate\">仅校验</button>"
-            "<button class=\"primary\" type=\"submit\" formaction=\"/config/save\">"
-            "校验并保存</button></p></form>";
-    body += "<p><muted>保存前会在沙箱中加载整份配置；校验失败不会写文件。</muted></p>";
+            "<button type=\"submit\" formaction=\"/config/validate\">" +
+            escape(i18n::tr("admin.config.validate_only")) + "</button>"
+            "<button class=\"primary\" type=\"submit\" formaction=\"/config/save\">" +
+            escape(i18n::tr("admin.config.validate_save")) + "</button></p></form>";
+    body += "<p><muted>" + escape(i18n::tr("admin.config.sandbox_hint")) + "</muted></p>";
     return body;
 }
 
@@ -1021,6 +1114,7 @@ http::response<http::string_body> Server::Impl::handle(
         target.substr(0, question == std::string::npos ? target.size() : question);
     const std::string query =
         question == std::string::npos ? std::string() : target.substr(question + 1);
+    i18n::LanguageScope language(admin_request_language(request, query));
     const Form form = request.method() == http::verb::post ? parse_form(request.body()) : Form{};
     const Form query_form = parse_form(query);
     const std::string notice = form_value(query_form, "notice");
@@ -1042,32 +1136,36 @@ http::response<http::string_body> Server::Impl::handle(
                                  "text/plain; version=0.0.4; charset=utf-8");
         }
         if (path == "/" && request.method() == http::verb::get) {
-            return page(version, "总览", notice, error_message, dashboard());
+            return page(version, i18n::tr("admin.dashboard.heading"), notice, error_message,
+                        dashboard());
         }
         if (path == "/reload" && request.method() == http::verb::post) {
             std::string error;
             const bool ok = manager_.reload(&error);
             audit("admin.reload", ok ? "success" : "failure", error);
-            return redirect_with_message("/", ok ? "配置已重新加载。" : "", ok ? "" : error,
-                                         version);
+            return redirect_with_message(
+                "/", ok ? i18n::tr("admin.notice.reloaded") : "", ok ? "" : error, version);
         }
         if (path == "/sessions" && request.method() == http::verb::get) {
-            return page(version, "会话", notice, error_message, sessions_page());
+            return page(version, i18n::tr("admin.sessions.heading"), notice, error_message,
+                        sessions_page());
         }
         if (path == "/sessions/revoke" && request.method() == http::verb::post) {
             const std::string id = form_value(form, "id");
             if (form_value(form, "confirm") != "yes") {
                 return confirm_page(version, "/sessions/revoke",
                                     {{"id", id}, {"confirm", "yes"}},
-                                    "确定要踢出该会话吗？");
+                                    i18n::tr("admin.confirm.revoke_session"));
             }
             const bool revoked = !id.empty() && service->system().revoke_session(id);
             audit("admin.session.revoke", revoked ? "success" : "failure", id);
-            return redirect_with_message("/sessions", revoked ? "会话已踢出。" : "",
-                                         revoked ? "" : "找不到该会话。", version);
+            return redirect_with_message(
+                "/sessions", revoked ? i18n::tr("admin.notice.session_revoked") : "",
+                revoked ? "" : i18n::tr("admin.error.session_not_found"), version);
         }
         if (path == "/users" && request.method() == http::verb::get) {
-            return page(version, "用户", notice, error_message, users_page());
+            return page(version, i18n::tr("admin.users.heading"), notice, error_message,
+                        users_page());
         }
         if (path == "/users/add" && request.method() == http::verb::post) {
             const std::string ns = form_value(form, "ns");
@@ -1087,18 +1185,18 @@ http::response<http::string_body> Server::Impl::handle(
             std::string error;
             auto* target = source(ns);
             if (target == nullptr) {
-                error = "未知或只读的命名空间: " + ns;
+                error = i18n::trf("admin.error.namespace", ns);
             } else if (username.empty() || password.empty()) {
-                error = "用户名和密码不能为空";
+                error = i18n::tr("admin.error.empty_credentials");
             } else {
                 try {
                     const std::string id = "u-" + crypto::random_token(9);
                     if (target->create_user(id, username, crypto::hash_password(password), groups,
                                             now_ms())) {
-                        notice = "已创建用户 " + username;
+                        notice = i18n::trf("admin.notice.user_created", username);
                         audit("admin.user.create", "success", ns + "/" + username);
                     } else {
-                        error = "用户已存在: " + username;
+                        error = i18n::trf("admin.error.user_exists", username);
                     }
                 } catch (const std::exception& failure) {
                     error = failure.what();
@@ -1116,48 +1214,49 @@ http::response<http::string_body> Server::Impl::handle(
                 return confirm_page(
                     version, path,
                     {{"ns", ns}, {"username", username}, {"confirm", "yes"}},
-                    path == "/users/disable" ? "确定要禁用该用户吗？现有会话不会立即失效。"
-                                             : "确定要重置该用户的 TOTP 与恢复码吗？");
+                    path == "/users/disable" ? i18n::tr("admin.confirm.disable_user")
+                                             : i18n::tr("admin.confirm.reset_totp"));
             }
             std::string notice;
             std::string error;
 
             auto* target = source(ns);
             if (target == nullptr) {
-                error = "未知或只读的命名空间: " + ns;
+                error = i18n::trf("admin.error.namespace", ns);
             } else {
                 try {
                     const auto user = target->find(users::lowercase_ascii(username));
                     if (!user.has_value()) {
-                        error = "找不到用户: " + username;
+                        error = i18n::trf("admin.error.user_not_found", username);
                     } else if (path == "/users/passwd") {
                         const std::string password = form_value(form, "password");
                         if (password.size() <
                             static_cast<std::size_t>(service->config()
                                                          .namespaces.at(ns)
                                                          .password_min_length)) {
-                            error = "密码太短";
+                            error = i18n::tr("admin.error.password_too_short");
                         } else if (target->set_password(user->username_lower,
                                                         crypto::hash_password(password),
                                                         now_ms())) {
-                            notice = "已更新密码";
+                            notice = i18n::tr("admin.notice.password_updated");
                             audit("admin.user.passwd", "success", ns + "/" + username);
                         } else {
-                            error = "更新密码失败";
+                            error = i18n::tr("admin.error.update_password_failed");
                         }
                     } else if (path == "/users/disable" || path == "/users/enable") {
                         const bool disabled = path == "/users/disable";
                         if (target->set_disabled(user->username_lower, disabled, now_ms())) {
-                            notice = disabled ? "已禁用用户" : "已启用用户";
+                            notice = disabled ? i18n::tr("admin.notice.user_disabled")
+                                              : i18n::tr("admin.notice.user_enabled");
                             audit(disabled ? "admin.user.disable" : "admin.user.enable",
                                   "success", ns + "/" + username);
                         } else {
-                            error = "更新用户状态失败";
+                            error = i18n::tr("admin.error.update_status_failed");
                         }
                     } else {
                         target->delete_totp(user->id);
                         target->delete_recovery_codes(user->id);
-                        notice = "已重置 TOTP 与恢复码";
+                        notice = i18n::tr("admin.notice.totp_reset");
                         audit("admin.user.reset_totp", "success", ns + "/" + username);
                     }
                 } catch (const std::exception& failure) {
@@ -1167,10 +1266,12 @@ http::response<http::string_body> Server::Impl::handle(
             return redirect_with_message("/users", notice, error, version);
         }
         if (path == "/audit" && request.method() == http::verb::get) {
-            return page(version, "审计", notice, error_message, audit_page());
+            return page(version, i18n::tr("admin.audit.heading"), notice, error_message,
+                        audit_page());
         }
         if (path == "/config" && request.method() == http::verb::get) {
-            return page(version, "配置", notice, error_message, config_page());
+            return page(version, i18n::tr("admin.config.heading"), notice, error_message,
+                        config_page());
         }
         if (path == "/config/edit" && request.method() == http::verb::get) {
             const Form query_form = parse_form(query);
@@ -1178,13 +1279,15 @@ http::response<http::string_body> Server::Impl::handle(
             const auto file =
                 resolve_editable(main_path, sites_dir, form_value(query_form, "file"), &error);
             if (!file.has_value()) {
-                return page(version, "配置", "", error, config_page());
+                return page(version, i18n::tr("admin.config.heading"), "", error,
+                            config_page());
             }
             try {
-                return page(version, "编辑配置", notice, error_message,
+                return page(version, i18n::tr("admin.config.edit_title"), notice, error_message,
                             edit_page(*file, read_file(*file)));
             } catch (const std::exception& failure) {
-                return page(version, "配置", "", failure.what(), config_page());
+                return page(version, i18n::tr("admin.config.heading"), "", failure.what(),
+                            config_page());
             }
         }
         if ((path == "/config/validate" || path == "/config/save") &&
@@ -1194,7 +1297,8 @@ http::response<http::string_body> Server::Impl::handle(
             std::string error;
             const auto file = resolve_editable(main_path, sites_dir, requested, &error);
             if (!file.has_value()) {
-                return page(version, "配置", "", error, config_page());
+                return page(version, i18n::tr("admin.config.heading"), "", error,
+                            config_page());
             }
 
             if (!allow_sensitive_changes_) {
@@ -1206,21 +1310,21 @@ http::response<http::string_body> Server::Impl::handle(
                 }
                 if (const auto key = sensitive_change(before, content); key.has_value()) {
                     audit("admin.config.denied", "denied", *key);
-                    return page(version, "编辑配置", "",
-                                "该文件会改动敏感键 " + *key +
-                                    "（路径、监听地址或凭据）。如需允许，请先在配置中设置 "
-                                    "server.admin_allow_sensitive_changes = true 并重启。",
+                    return page(version, i18n::tr("admin.config.edit_title"), "",
+                                i18n::trf("admin.config.error.sensitive_key", *key),
                                 edit_page(*file, content));
                 }
             }
 
             const Validation validation = validate_content(main_path, sites_dir, *file, content);
             if (!validation.ok) {
-                return page(version, "编辑配置", "", join(validation.messages, "；"),
+                return page(version, i18n::tr("admin.config.edit_title"), "",
+                            join(validation.messages, i18n::tr("admin.list_separator")),
                             edit_page(*file, content));
             }
             if (path == "/config/validate") {
-                return page(version, "编辑配置", "校验通过，尚未写入。", "",
+                return page(version, i18n::tr("admin.config.edit_title"),
+                            i18n::tr("admin.notice.validated"), "",
                             edit_page(*file, content));
             }
 
@@ -1231,14 +1335,16 @@ http::response<http::string_body> Server::Impl::handle(
             std::error_code copy_code;
             fs::copy_file(*file, backup, fs::copy_options::overwrite_existing, copy_code);
             if (copy_code) {
-                return page(version, "编辑配置", "",
-                            "无法备份当前文件: " + copy_code.message(), edit_page(*file, content));
+                return page(version, i18n::tr("admin.config.edit_title"), "",
+                            i18n::trf("admin.error.backup_failed", copy_code.message()),
+                            edit_page(*file, content));
             }
 
             const bool written = write_config_file(*file, content, &error);
             if (!written) {
                 audit("admin.config.save", "failure", file->string());
-                return page(version, "编辑配置", "", error, edit_page(*file, content));
+                return page(version, i18n::tr("admin.config.edit_title"), "", error,
+                            edit_page(*file, content));
             }
 
             std::string reload_error;
@@ -1252,14 +1358,15 @@ http::response<http::string_body> Server::Impl::handle(
                 audit("admin.config.save", "failure",
                       file->string() + ": " + reload_error +
                           (restore_code ? " (restore failed)" : " (restored)"));
-                return page(version, "编辑配置",
-                            "重新加载失败，已恢复为保存前的内容。" +
-                                std::string(restore_code ? "（但恢复文件失败，请手工检查）" : ""),
-                            reload_error, edit_page(*file, read_file(*file)));
+                return page(
+                    version, i18n::tr("admin.config.edit_title"),
+                    i18n::tr("admin.error.reload_failed_restored") +
+                        (restore_code ? i18n::tr("admin.error.restore_failed_hint") : ""),
+                    reload_error, edit_page(*file, read_file(*file)));
             }
             audit("admin.config.save", "success", file->string());
             return redirect_with_message("/config/edit?file=" + url_encode(file->string()),
-                                         "已保存并重新加载。", "", version);
+                                         i18n::tr("admin.notice.saved_reloaded"), "", version);
         }
         return error_page(version, http::status::not_found, "not found");
     } catch (const std::exception& failure) {
@@ -1271,15 +1378,18 @@ http::response<http::string_body> Server::Impl::confirm_page(unsigned version,
                                                              const std::string& action,
                                                              const Form& fields,
                                                              const std::string& prompt) {
-    std::string body = "<h2>请确认</h2><p>" + escape(prompt) + "</p>";
+    std::string body = "<h2>" + escape(i18n::tr("admin.confirm.heading")) + "</h2><p>" +
+                       escape(prompt) + "</p>";
     body += "<form method=\"post\" action=\"" + escape(action) + "\">";
     for (const auto& [name, value] : fields) {
         body += "<input type=\"hidden\" name=\"" + escape(name) + "\" value=\"" + escape(value) +
                 "\">";
     }
-    body += "<button class=\"primary\" type=\"submit\">确认</button>";
-    body += "<a href=\"/\" style=\"margin-left:8px\">取消</a></form>";
-    return page(version, "请确认", "", "", body);
+    body += "<button class=\"primary\" type=\"submit\">" +
+            escape(i18n::tr("admin.confirm.submit")) + "</button>";
+    body += "<a href=\"/\" style=\"margin-left:8px\">" +
+            escape(i18n::tr("admin.confirm.cancel")) + "</a></form>";
+    return page(version, i18n::tr("admin.confirm.title"), "", "", body);
 }
 
 Server::Server(runtime::Manager& manager, std::string listen, std::string token,

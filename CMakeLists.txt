@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(SmartHTTPAuth
-    VERSION 0.1.2
+    VERSION 0.1.3
     DESCRIPTION "Forward-auth sidecar for nginx/Traefik"
     HOMEPAGE_URL "https://github.com/Jianyin-Li/SmartHTTPAuth"
     LANGUAGES CXX
@@ -10,6 +10,13 @@ project(SmartHTTPAuth
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(GNUInstallDirs)
+
+# Runtime PO catalogs: the build tree points at the checked-out po/ directory,
+# installed binaries fall back to the shared data directory below.
+set(SHA_PO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/po")
+set(SHA_INSTALL_PO_DIR "${CMAKE_INSTALL_FULL_DATADIR}/smart-http-auth/po")
 
 option(SHA_BUILD_TESTS "Build tests" ON)
 
@@ -55,6 +62,7 @@ add_library(sha_core STATIC
     src/db_sqlite.cpp
     src/expression.cpp
     src/http_client.cpp
+    src/i18n.cpp
     src/json.cpp
     src/log.cpp
     src/metrics.cpp
@@ -79,6 +87,9 @@ add_library(sha_core STATIC
 
 target_include_directories(sha_core PUBLIC src)
 target_compile_definitions(sha_core PUBLIC SHA_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(sha_core PRIVATE
+    SHA_PO_DIR="${SHA_PO_DIR}"
+    SHA_INSTALL_PO_DIR="${SHA_INSTALL_PO_DIR}")
 target_compile_options(sha_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(sha_core PUBLIC ${ARGON2_LIBRARY} ${SQLITE3_LIBRARY} ${MARIADB_LIBRARY}
     PostgreSQL::PostgreSQL OpenSSL::Crypto OpenSSL::SSL Boost::headers Threads::Threads)
@@ -99,11 +110,18 @@ endif()
 add_executable(smart-http-auth src/main.cpp)
 target_link_libraries(smart-http-auth PRIVATE sha_core)
 
-include(GNUInstallDirs)
 install(TARGETS smart-http-auth RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY po/ DESTINATION ${CMAKE_INSTALL_DATADIR}/smart-http-auth/po
+        FILES_MATCHING PATTERN "*.po")
 
 if(SHA_BUILD_TESTS)
     enable_testing()
+
+    add_executable(sha_i18n_test tests/i18n_test.cpp)
+    target_link_libraries(sha_i18n_test PRIVATE sha_core)
+    target_compile_options(sha_i18n_test PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_test(NAME i18n COMMAND sha_i18n_test)
 
     add_executable(sha_cli_test tests/cli_test.cpp)
     target_link_libraries(sha_cli_test PRIVATE sha_core)

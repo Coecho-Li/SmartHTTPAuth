@@ -2,6 +2,7 @@
 #include "server.hpp"
 
 #include "crypto.hpp"
+#include "i18n.hpp"
 #include "log.hpp"
 #include "metrics.hpp"
 #include "time_util.hpp"
@@ -421,12 +422,51 @@ std::string request_rp_id(const http::request<http::string_body>& request,
     return auth::normalize_host(request_host(request, public_url));
 }
 
+std::string js_quote(std::string_view value) {
+    std::string out = "'";
+    for (const unsigned char c : value) {
+        switch (c) {
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\'':
+                out += "\\'";
+                break;
+            case '"':
+                out += "\\\"";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '<':
+                out += "\\x3c";
+                break;
+            case '>':
+                out += "\\x3e";
+                break;
+            case '&':
+                out += "\\x26";
+                break;
+            default:
+                out.push_back(static_cast<char>(c));
+                break;
+        }
+    }
+    out += "'";
+    return out;
+}
+
 std::string webauthn_script(bool create, std::string_view nonce) {
     std::string html = "<script nonce=\"" + html_escape(nonce) + "\">";
     html += "(function(){"
             "var input=document.getElementById('webauthn-options');"
             "var status=document.getElementById('webauthn-status');"
-            "if(!window.PublicKeyCredential){status.textContent='此浏览器不支持通行密钥。';return;}"
+            "if(!window.PublicKeyCredential){status.textContent=" +
+            js_quote(i18n::tr("login.webauthn.unsupported")) +
+            ";return;}"
             "var options=JSON.parse(input.value);"
             "function b64(buffer){var bytes=new Uint8Array(buffer);var s='';"
             "for(var i=0;i<bytes.length;i++){s+=String.fromCharCode(bytes[i]);}"
@@ -434,8 +474,9 @@ std::string webauthn_script(bool create, std::string_view nonce) {
             "function finish(payload){"
             "document.getElementById('webauthn-credential').value=JSON.stringify(payload);"
             "document.getElementById('webauthn-finish').submit();}"
-            "function failed(err){status.textContent='操作已取消或失败：'+"
-            "(err&&err.message?err.message:String(err));}";
+            "function failed(err){status.textContent=" +
+            js_quote(i18n::tr("login.webauthn.failed")) +
+            "+(err&&err.message?err.message:String(err));}";
     if (create) {
         html += "navigator.credentials.create({publicKey:options.publicKey}).then(function(cred){"
                 "finish({id:cred.id,rawId:b64(cred.rawId),type:cred.type,response:{"
@@ -460,9 +501,10 @@ std::string login_page(const std::string& site_id, const std::string& rd, const 
                        const std::string& error, bool remember_allowed,
                        bool reset_available = false) {
     std::string html;
-    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<!DOCTYPE html><html lang=\"" + html_escape(i18n::language_code()) +
+            "\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
-    html += "<title>登录 - " + html_escape(site_id) + "</title><style>";
+    html += "<title>" + html_escape(i18n::trf("login.title", site_id)) + "</title><style>";
     html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
             "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
             "form{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
@@ -482,19 +524,21 @@ std::string login_page(const std::string& site_id, const std::string& rd, const 
     }
     html += "<input type=\"hidden\" name=\"rd\" value=\"" + html_escape(rd) + "\">";
     html += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
-    html += "<label for=\"username\">用户名</label>";
+    html += "<label for=\"username\">" + html_escape(i18n::tr("login.username")) + "</label>";
     html += "<input id=\"username\" name=\"username\" type=\"text\" autocomplete=\"username\" "
             "required autofocus>";
-    html += "<label for=\"password\">密码</label>";
+    html += "<label for=\"password\">" + html_escape(i18n::tr("login.password")) + "</label>";
     html += "<input id=\"password\" name=\"password\" type=\"password\" "
             "autocomplete=\"current-password\" required>";
     if (remember_allowed) {
         html += "<label class=\"remember\"><input type=\"checkbox\" name=\"remember\" "
-                "value=\"1\">记住我（30 天）</label>";
+                "value=\"1\">" +
+                html_escape(i18n::tr("login.remember")) + "</label>";
     }
-    html += "<button type=\"submit\">登录</button>";
+    html += "<button type=\"submit\">" + html_escape(i18n::tr("login.submit")) + "</button>";
     if (reset_available) {
-        html += "<p class=\"remember\"><a href=\"/auth/forgot\">忘记密码？</a></p>";
+        html += "<p class=\"remember\"><a href=\"/auth/forgot\">" +
+                html_escape(i18n::tr("login.forgot")) + "</a></p>";
     }
     html += "</form></body></html>";
     return html;
@@ -504,7 +548,8 @@ std::string login_page(const std::string& site_id, const std::string& rd, const 
 // be reused because these forms have no `rd` and no session.
 std::string simple_auth_page(const std::string& title, const std::string& body) {
     std::string html;
-    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<!DOCTYPE html><html lang=\"" + html_escape(i18n::language_code()) +
+            "\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
     html += "<title>" + html_escape(title) + "</title><style>";
     html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
@@ -575,9 +620,10 @@ struct MfaPageState {
 
 std::string mfa_page(const MfaPageState& state) {
     std::string html;
-    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<!DOCTYPE html><html lang=\"" + html_escape(i18n::language_code()) +
+            "\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
-    html += "<title>二次验证 - " + html_escape(state.site_id) + "</title><style>";
+    html += "<title>" + html_escape(i18n::trf("mfa.title", state.site_id)) + "</title><style>";
     html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
             "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
             "main{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
@@ -599,7 +645,7 @@ std::string mfa_page(const MfaPageState& state) {
             "border-radius:6px;background:#14181d;color:#fff;text-decoration:none;"
             "font-size:.95rem}";
     html += "</style></head><body><main>";
-    html += "<h1>" + html_escape(state.site_id) + " · 二次验证</h1>";
+    html += "<h1>" + html_escape(i18n::trf("mfa.heading", state.site_id)) + "</h1>";
     if (!state.error.empty()) {
         html += "<div class=\"error\">" + html_escape(state.error) + "</div>";
     }
@@ -614,62 +660,76 @@ std::string mfa_page(const MfaPageState& state) {
     if (state.totp_enabled && state.totp_enrolled) {
         html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"totp\">"
-                "<h2>验证器验证码</h2>"
-                "<label for=\"totp\">6 位验证码</label>"
+                "<h2>" + html_escape(i18n::tr("mfa.totp.heading")) + "</h2>"
+                "<label for=\"totp\">" + html_escape(i18n::tr("mfa.totp.label")) + "</label>"
                 "<input id=\"totp\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
                 "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" required "
                 "autofocus>"
-                "<button type=\"submit\">验证</button></form>";
+                "<button type=\"submit\">" + html_escape(i18n::tr("mfa.verify")) + "</button></form>";
     }
 
     if (state.totp_enabled && !state.totp_enrolled && state.pending_secret.empty()) {
         html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"enroll_totp\">"
-                "<h2>绑定验证器</h2><p class=\"hint\">输入密码以开始绑定。</p>"
-                "<label for=\"enroll-password\">密码</label>"
+                "<h2>" + html_escape(i18n::tr("mfa.totp.enroll.heading")) +
+                "</h2><p class=\"hint\">" + html_escape(i18n::tr("mfa.totp.enroll.hint")) +
+                "</p>"
+                "<label for=\"enroll-password\">" + html_escape(i18n::tr("mfa.password")) +
+                "</label>"
                 "<input id=\"enroll-password\" name=\"password\" type=\"password\" "
                 "autocomplete=\"current-password\" required>"
-                "<button type=\"submit\">开始绑定</button></form>";
+                "<button type=\"submit\">" +
+                html_escape(i18n::tr("mfa.totp.enroll.submit")) + "</button></form>";
     }
 
     if (!state.pending_secret.empty()) {
-        html += "<h2>把密钥加入验证器</h2>";
-        html += "<p class=\"hint\">手动输入密钥：</p><div class=\"secret\">" +
-                html_escape(state.pending_secret) + "</div>";
-        html += "<p class=\"hint\">或使用链接：</p><div class=\"secret\">" +
-                html_escape(state.pending_uri) + "</div>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.totp.pending.heading")) + "</h2>";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.totp.pending.secret_hint")) +
+                "</p><div class=\"secret\">" + html_escape(state.pending_secret) + "</div>";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.totp.pending.uri_hint")) +
+                "</p><div class=\"secret\">" + html_escape(state.pending_uri) + "</div>";
         html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"confirm_totp\">"
-                "<label for=\"confirm\">验证器显示的 6 位验证码</label>"
+                "<label for=\"confirm\">" + html_escape(i18n::tr("mfa.totp.pending.label")) +
+                "</label>"
                 "<input id=\"confirm\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
                 "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" required "
                 "autofocus>"
-                "<button type=\"submit\">确认绑定</button></form>";
+                "<button type=\"submit\">" +
+                html_escape(i18n::tr("mfa.totp.pending.submit")) + "</button></form>";
     }
 
     if (state.recovery_enabled && state.recovery_left > 0) {
         html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"recovery\">"
-                "<h2>使用恢复码</h2><p class=\"hint\">剩余 " +
-                std::to_string(state.recovery_left) + " 个。</p>"
-                "<label for=\"recovery\">恢复码</label>"
+                "<h2>" + html_escape(i18n::tr("mfa.recovery.heading")) +
+                "</h2><p class=\"hint\">" +
+                html_escape(i18n::trf("mfa.recovery.left", state.recovery_left)) + "</p>"
+                "<label for=\"recovery\">" + html_escape(i18n::tr("mfa.recovery.label")) +
+                "</label>"
                 "<input id=\"recovery\" name=\"code\" type=\"text\" "
                 "autocomplete=\"off\" required>"
-                "<button type=\"submit\">验证</button></form>";
+                "<button type=\"submit\">" + html_escape(i18n::tr("mfa.verify")) + "</button></form>";
     }
 
     if (state.recovery_enabled && state.recovery_left == 0 && state.new_codes.empty()) {
         html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"new_recovery\">"
-                "<h2>生成恢复码</h2><p class=\"hint\">输入密码以生成 10 个一次性恢复码。</p>"
-                "<label for=\"recovery-password\">密码</label>"
+                "<h2>" + html_escape(i18n::tr("mfa.recovery.new.heading")) +
+                "</h2><p class=\"hint\">" +
+                html_escape(i18n::tr("mfa.recovery.new.hint")) + "</p>"
+                "<label for=\"recovery-password\">" + html_escape(i18n::tr("mfa.password")) +
+                "</label>"
                 "<input id=\"recovery-password\" name=\"password\" type=\"password\" "
                 "autocomplete=\"current-password\" required>"
-                "<button type=\"submit\">生成</button></form>";
+                "<button type=\"submit\">" + html_escape(i18n::tr("mfa.generate")) +
+                "</button></form>";
     }
 
     if (!state.new_codes.empty()) {
-        html += "<h2>新的恢复码</h2><p class=\"hint\">请立即保存，每码只能用一次。</p>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.recovery.codes.heading")) +
+                "</h2><p class=\"hint\">" +
+                html_escape(i18n::tr("mfa.recovery.codes.hint")) + "</p>";
         html += "<div class=\"codes\">";
         for (const std::string& code : state.new_codes) {
             html += "<span>" + html_escape(code) + "</span>";
@@ -678,34 +738,39 @@ std::string mfa_page(const MfaPageState& state) {
     }
 
     if (state.email_otp_enabled) {
-        html += "<h2>邮件验证码</h2>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.email.heading")) + "</h2>";
         if (state.email_masked.empty()) {
-            html += "<p class=\"hint\">该账号还没有绑定邮箱，请联系管理员。</p>";
+            html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.email.no_mailbox")) + "</p>";
         } else {
-            html += "<p class=\"hint\">验证码会发送到 " + html_escape(state.email_masked) +
-                    "，10 分钟内有效。</p>";
+            html += "<p class=\"hint\">" +
+                    html_escape(i18n::trf("mfa.email.sent_hint", state.email_masked)) + "</p>";
             html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"email_otp_send\">"
-                    "<button type=\"submit\">发送验证码</button></form>";
+                    "<button type=\"submit\">" + html_escape(i18n::tr("mfa.email.send")) +
+                    "</button></form>";
             html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"email_otp\">"
-                    "<label for=\"email-code\">邮件中的 6 位验证码</label>"
+                    "<label for=\"email-code\">" + html_escape(i18n::tr("mfa.email.label")) +
+                    "</label>"
                     "<input id=\"email-code\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
                     "autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" maxlength=\"6\" "
-                    "required><button type=\"submit\">验证</button></form>";
+                    "required><button type=\"submit\">" + html_escape(i18n::tr("mfa.verify")) +
+                    "</button></form>";
         }
     }
 
     if (state.webauthn_enabled) {
-        html += "<h2>通行密钥</h2>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.webauthn.heading")) + "</h2>";
         const bool registering = !state.webauthn_register_json.empty();
         const std::string options_json =
             registering ? state.webauthn_register_json : state.webauthn_assert_json;
         if (!options_json.empty()) {
-            html += "<p class=\"hint\">请按浏览器的提示完成通行密钥操作。</p>";
+            html += "<p class=\"hint\">" +
+                    html_escape(i18n::tr("mfa.webauthn.follow_hint")) + "</p>";
             html += "<input type=\"hidden\" id=\"webauthn-options\" value=\"" +
                     html_escape(options_json) + "\">";
-            html += "<p id=\"webauthn-status\" class=\"hint\">正在等待通行密钥…</p>";
+            html += "<p id=\"webauthn-status\" class=\"hint\">" +
+                    html_escape(i18n::tr("mfa.webauthn.waiting")) + "</p>";
             html += "<form id=\"webauthn-finish\" method=\"post\" action=\"/auth/mfa\">" +
                     hidden + "<input type=\"hidden\" name=\"action\" value=\"" +
                     (registering ? "webauthn_register" : "webauthn_assert") +
@@ -715,31 +780,38 @@ std::string mfa_page(const MfaPageState& state) {
         } else if (state.webauthn_credentials > 0) {
             html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_assert\">"
-                    "<p class=\"hint\">该域名下已绑定 " +
-                    std::to_string(state.webauthn_credentials) +
-                    " 个通行密钥。</p>"
-                    "<button type=\"submit\">使用通行密钥验证</button></form>";
+                    "<p class=\"hint\">" +
+                    html_escape(i18n::trf("mfa.webauthn.bound_count",
+                                          state.webauthn_credentials)) +
+                    "</p>"
+                    "<button type=\"submit\">" +
+                    html_escape(i18n::tr("mfa.webauthn.verify")) + "</button></form>";
         } else {
             html += "<form method=\"post\" action=\"/auth/mfa\">" + hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_register\">"
-                    "<p class=\"hint\">输入密码后绑定通行密钥，用于以后的二次验证。</p>"
-                    "<label for=\"webauthn-password\">密码</label>"
+                    "<p class=\"hint\">" +
+                    html_escape(i18n::tr("mfa.webauthn.enroll_hint")) + "</p>"
+                    "<label for=\"webauthn-password\">" + html_escape(i18n::tr("mfa.password")) +
+                    "</label>"
                     "<input id=\"webauthn-password\" name=\"password\" type=\"password\" "
                     "autocomplete=\"current-password\" required>"
-                    "<label for=\"webauthn-label\">名称（可选）</label>"
+                    "<label for=\"webauthn-label\">" +
+                    html_escape(i18n::tr("mfa.webauthn.label")) + "</label>"
                     "<input id=\"webauthn-label\" name=\"label\" type=\"text\" "
-                    "autocomplete=\"off\" placeholder=\"例如：笔记本指纹\">"
-                    "<button type=\"submit\">绑定通行密钥</button></form>";
+                    "autocomplete=\"off\" placeholder=\"" +
+                    html_escape(i18n::tr("mfa.webauthn.placeholder")) + "\">"
+                    "<button type=\"submit\">" +
+                    html_escape(i18n::tr("mfa.webauthn.enroll_submit")) + "</button></form>";
         }
     }
 
     if (!state.oauth_providers.empty()) {
-        html += "<h2>第三方账号</h2>";
-        html += "<p class=\"hint\">绑定第三方账号后，可以把它作为二次验证方式。</p>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.oauth.heading")) + "</h2>";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.oauth.hint")) + "</p>";
         for (const std::string& provider : state.oauth_providers) {
             html += "<p><a class=\"button\" href=\"/auth/oauth/start?provider=" +
-                    url_encode(provider) + "&rd=" + url_encode(state.rd) +
-                    "\">绑定 " + html_escape(provider) + "</a></p>";
+                    url_encode(provider) + "&rd=" + url_encode(state.rd) + "\">" +
+                    html_escape(i18n::trf("mfa.oauth.bind", provider)) + "</a></p>";
         }
     }
 
@@ -751,10 +823,11 @@ std::string mfa_page(const MfaPageState& state) {
                             state.email_otp_enabled || state.webauthn_enabled ||
                             !state.oauth_providers.empty();
     if (!any_option) {
-        html += "<p class=\"hint\">该站点没有可用的二次验证方式，请联系管理员。</p>";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.no_methods")) + "</p>";
     }
 
-    html += "<div class=\"footer\"><a href=\"/auth/logout\">退出登录</a></div>";
+    html += "<div class=\"footer\"><a href=\"/auth/logout\">" +
+            html_escape(i18n::tr("common.logout")) + "</a></div>";
     html += "</main></body></html>";
     return html;
 }
@@ -784,9 +857,10 @@ struct ManagePageState {
 
 std::string manage_page(const ManagePageState& state) {
     std::string html;
-    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<!DOCTYPE html><html lang=\"" + html_escape(i18n::language_code()) +
+            "\"><head><meta charset=\"utf-8\">";
     html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
-    html += "<title>账号管理 - " + html_escape(state.site_id) + "</title><style>";
+    html += "<title>" + html_escape(i18n::trf("manage.title", state.site_id)) + "</title><style>";
     html += "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f7f9;"
             "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
             "main{background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 24px "
@@ -810,9 +884,9 @@ std::string manage_page(const ManagePageState& state) {
             "border-radius:6px;background:#14181d;color:#fff;text-decoration:none;"
             "font-size:.95rem}";
     html += "</style></head><body><main>";
-    html += "<h1>" + html_escape(state.site_id) + " · 账号管理</h1>";
-    html += "<div class=\"meta\">" + html_escape(state.username) + " · 当前积分 " +
-            std::to_string(state.score) + "</div>";
+    html += "<h1>" + html_escape(i18n::trf("manage.heading", state.site_id)) + "</h1>";
+    html += "<div class=\"meta\">" +
+            html_escape(i18n::trf("manage.score", state.username, state.score)) + "</div>";
     if (!state.error.empty()) {
         html += "<div class=\"error\">" + html_escape(state.error) + "</div>";
     }
@@ -826,44 +900,55 @@ std::string manage_page(const ManagePageState& state) {
 
     html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
             "<input type=\"hidden\" name=\"action\" value=\"change_password\">"
-            "<h2>修改密码</h2>"
-            "<label for=\"old-password\">原密码</label>"
+            "<h2>" + html_escape(i18n::tr("manage.change_password.heading")) + "</h2>"
+            "<label for=\"old-password\">" + html_escape(i18n::tr("manage.old_password")) +
+            "</label>"
             "<input id=\"old-password\" name=\"old_password\" type=\"password\" "
             "autocomplete=\"current-password\" required>"
-            "<label for=\"new-password\">新密码</label>"
+            "<label for=\"new-password\">" + html_escape(i18n::tr("manage.new_password")) +
+            "</label>"
             "<input id=\"new-password\" name=\"new_password\" type=\"password\" "
             "autocomplete=\"new-password\" required>"
-            "<label for=\"confirm-password\">确认新密码</label>"
+            "<label for=\"confirm-password\">" +
+            html_escape(i18n::tr("manage.confirm_password")) + "</label>"
             "<input id=\"confirm-password\" name=\"confirm_password\" type=\"password\" "
             "autocomplete=\"new-password\" required>"
             "<label class=\"check\"><input type=\"checkbox\" name=\"logout_others\" "
-            "value=\"1\">退出其他设备（默认不勾选）</label>"
-            "<button type=\"submit\">更新密码</button></form>";
+            "value=\"1\">" + html_escape(i18n::tr("manage.logout_others")) + "</label>"
+            "<button type=\"submit\">" + html_escape(i18n::tr("manage.update_password")) +
+            "</button></form>";
 
     if (state.totp_enabled && state.totp_enrolled) {
         html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"unbind_totp\">"
-                "<h2>解绑验证器</h2><p class=\"hint\">解绑后需要重新绑定才能使用 TOTP。</p>"
-                "<label for=\"unbind-password\">密码</label>"
+                "<h2>" + html_escape(i18n::tr("manage.unbind_totp.heading")) +
+                "</h2><p class=\"hint\">" +
+                html_escape(i18n::tr("manage.unbind_totp.hint")) + "</p>"
+                "<label for=\"unbind-password\">" + html_escape(i18n::tr("mfa.password")) +
+                "</label>"
                 "<input id=\"unbind-password\" name=\"password\" type=\"password\" "
                 "autocomplete=\"current-password\" required>"
-                "<button class=\"danger\" type=\"submit\">解绑 TOTP</button></form>";
+                "<button class=\"danger\" type=\"submit\">" +
+                html_escape(i18n::tr("manage.unbind_totp.submit")) + "</button></form>";
     }
 
     if (state.recovery_enabled) {
         html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
                 "<input type=\"hidden\" name=\"action\" value=\"new_recovery\">"
-                "<h2>恢复码</h2><p class=\"hint\">当前剩余 " +
-                std::to_string(state.recovery_left) +
-                " 个。重新生成会让所有旧恢复码失效。</p>"
-                "<label for=\"recovery-password\">密码</label>"
+                "<h2>" + html_escape(i18n::tr("manage.recovery.heading")) +
+                "</h2><p class=\"hint\">" +
+                html_escape(i18n::trf("manage.recovery.left", state.recovery_left)) + "</p>"
+                "<label for=\"recovery-password\">" + html_escape(i18n::tr("mfa.password")) +
+                "</label>"
                 "<input id=\"recovery-password\" name=\"password\" type=\"password\" "
                 "autocomplete=\"current-password\" required>"
-                "<button type=\"submit\">重新生成恢复码</button></form>";
+                "<button type=\"submit\">" +
+                html_escape(i18n::tr("manage.recovery.regenerate")) + "</button></form>";
     }
 
     if (!state.new_codes.empty()) {
-        html += "<p class=\"hint\">请立即保存，每码只能用一次。</p><div class=\"codes\">";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("mfa.recovery.codes.hint")) +
+                "</p><div class=\"codes\">";
         for (const std::string& code : state.new_codes) {
             html += "<span>" + html_escape(code) + "</span>";
         }
@@ -871,12 +956,14 @@ std::string manage_page(const ManagePageState& state) {
     }
 
     if (state.webauthn_enabled) {
-        html += "<h2>通行密钥</h2>";
+        html += "<h2>" + html_escape(i18n::tr("manage.webauthn.heading")) + "</h2>";
         if (!state.webauthn_register_json.empty()) {
-            html += "<p class=\"hint\">请按浏览器的提示完成通行密钥绑定。</p>";
+            html += "<p class=\"hint\">" +
+                    html_escape(i18n::tr("manage.webauthn.follow_hint")) + "</p>";
             html += "<input type=\"hidden\" id=\"webauthn-options\" value=\"" +
                     html_escape(state.webauthn_register_json) + "\">";
-            html += "<p id=\"webauthn-status\" class=\"hint\">正在等待通行密钥…</p>";
+            html += "<p id=\"webauthn-status\" class=\"hint\">" +
+                    html_escape(i18n::tr("mfa.webauthn.waiting")) + "</p>";
             html += "<form id=\"webauthn-finish\" method=\"post\" action=\"/auth/manage\">" +
                     hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"webauthn_register\">"
@@ -886,20 +973,28 @@ std::string manage_page(const ManagePageState& state) {
         } else {
             html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
                     "<input type=\"hidden\" name=\"action\" value=\"webauthn_begin_register\">"
-                    "<label for=\"webauthn-password\">密码</label>"
+                    "<label for=\"webauthn-password\">" + html_escape(i18n::tr("mfa.password")) +
+                    "</label>"
                     "<input id=\"webauthn-password\" name=\"password\" type=\"password\" "
                     "autocomplete=\"current-password\" required>"
-                    "<label for=\"webauthn-label\">名称（可选）</label>"
+                    "<label for=\"webauthn-label\">" +
+                    html_escape(i18n::tr("mfa.webauthn.label")) + "</label>"
                     "<input id=\"webauthn-label\" name=\"label\" type=\"text\" "
-                    "autocomplete=\"off\" placeholder=\"例如：手机\">"
-                    "<button type=\"submit\">绑定新的通行密钥</button></form>";
+                    "autocomplete=\"off\" placeholder=\"" +
+                    html_escape(i18n::tr("manage.webauthn.placeholder")) + "\">"
+                    "<button type=\"submit\">" +
+                    html_escape(i18n::tr("manage.webauthn.enroll_submit")) +
+                    "</button></form>";
         }
         for (const auth::WebAuthnCredentialInfo& credential : state.credentials) {
             html += "<div class=\"meta\">" + html_escape(credential.label) + " · " +
-                    html_escape(credential.rp_id) + " · 绑定于 " +
-                    html_escape(format_time(credential.created_at));
+                    html_escape(credential.rp_id) + " · " +
+                    html_escape(i18n::trf("manage.bound_at",
+                                          format_time(credential.created_at)));
             if (credential.last_used_at > 0) {
-                html += " · 最近使用 " + html_escape(format_time(credential.last_used_at));
+                html += " · " +
+                        html_escape(i18n::trf("manage.last_used",
+                                              format_time(credential.last_used_at)));
             }
             html += "</div>";
             html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
@@ -907,21 +1002,22 @@ std::string manage_page(const ManagePageState& state) {
                     "<input type=\"hidden\" name=\"credential_id\" value=\"" +
                     html_escape(credential.id) + "\">"
                     "<label for=\"remove-password-" + html_escape(credential.id) +
-                    "\">密码</label>"
+                    "\">" + html_escape(i18n::tr("mfa.password")) + "</label>"
                     "<input id=\"remove-password-" + html_escape(credential.id) +
                     "\" name=\"password\" type=\"password\" "
                     "autocomplete=\"current-password\" required>"
-                    "<button class=\"danger\" type=\"submit\">移除这个通行密钥</button></form>";
+                    "<button class=\"danger\" type=\"submit\">" +
+                    html_escape(i18n::tr("manage.remove_passkey")) + "</button></form>";
         }
     }
 
     if (!state.oauth_providers.empty()) {
-        html += "<h2>第三方账号</h2>";
-        html += "<p class=\"hint\">绑定第三方账号后，可以把它作为登录时的二次验证方式。</p>";
+        html += "<h2>" + html_escape(i18n::tr("mfa.oauth.heading")) + "</h2>";
+        html += "<p class=\"hint\">" + html_escape(i18n::tr("manage.oauth.hint")) + "</p>";
         for (const std::string& provider : state.oauth_providers) {
             html += "<p><a class=\"button\" href=\"/auth/oauth/start?provider=" +
-                    url_encode(provider) + "&rd=" + url_encode(state.rd) +
-                    "\">绑定 " + html_escape(provider) + "</a></p>";
+                    url_encode(provider) + "&rd=" + url_encode(state.rd) + "\">" +
+                    html_escape(i18n::trf("mfa.oauth.bind", provider)) + "</a></p>";
         }
     }
     for (const auth::OAuthIdentityInfo& identity : state.oauth_identities) {
@@ -929,9 +1025,10 @@ std::string manage_page(const ManagePageState& state) {
         if (!identity.email.empty()) {
             html += " · " + html_escape(identity.email);
         }
-        html += " · 绑定于 " + html_escape(format_time(identity.linked_at));
+        html += " · " +
+                html_escape(i18n::trf("manage.bound_at", format_time(identity.linked_at)));
         if (identity.auto_linked) {
-            html += " · 自动关联";
+            html += " · " + html_escape(i18n::tr("manage.oauth.auto_linked"));
         }
         html += "</div>";
         html += "<form method=\"post\" action=\"/auth/manage\">" + hidden +
@@ -939,16 +1036,18 @@ std::string manage_page(const ManagePageState& state) {
                 "<input type=\"hidden\" name=\"identity_id\" value=\"" +
                 html_escape(identity.id) + "\">"
                 "<label for=\"oauth-password-" + html_escape(identity.id) +
-                "\">密码</label>"
+                "\">" + html_escape(i18n::tr("mfa.password")) + "</label>"
                 "<input id=\"oauth-password-" + html_escape(identity.id) +
                 "\" name=\"password\" type=\"password\" "
                 "autocomplete=\"current-password\" required>"
-                "<button class=\"danger\" type=\"submit\">解绑 " +
-                html_escape(identity.provider) + "</button></form>";
+                "<button class=\"danger\" type=\"submit\">" +
+                html_escape(i18n::trf("manage.oauth.unlink", identity.provider)) +
+                "</button></form>";
     }
 
-    html += "<div class=\"footer\"><a href=\"" + html_escape(state.rd) +
-            "\">返回</a><a href=\"/auth/logout\">退出登录</a></div>";
+    html += "<div class=\"footer\"><a href=\"" + html_escape(state.rd) + "\">" +
+            html_escape(i18n::tr("manage.back")) + "</a><a href=\"/auth/logout\">" +
+            html_escape(i18n::tr("common.logout")) + "</a></div>";
     html += "</main></body></html>";
     return html;
 }
@@ -960,6 +1059,26 @@ struct RequestInfo {
     std::string query;
     std::string peer;
 };
+
+std::string request_language(const http::request<http::string_body>& request,
+                             std::string_view query) {
+    for (const auto& [key, value] : parse_form(query)) {
+        if (key == "lang") {
+            const std::string tag = i18n::normalize_language_tag(value);
+            if (!tag.empty()) return tag;
+        }
+    }
+    const auto& cookie_header = request[http::field::cookie];
+    if (!cookie_header.empty()) {
+        if (const auto value = cookie_value(
+                std::string_view(cookie_header.data(), cookie_header.size()), "sha_lang")) {
+            const std::string tag = i18n::normalize_language_tag(*value);
+            if (!tag.empty()) return tag;
+        }
+    }
+    const std::string accept = std::string(request[http::field::accept_language]);
+    return i18n::negotiate_accept_language(accept);
+}
 
 template <typename Socket>
 std::string socket_peer(const Socket& socket) {
@@ -1095,6 +1214,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         info.query = question == std::string::npos ? "" : target.substr(question + 1);
         info.peer = socket_peer(socket_);
         request_path_ = info.path;
+        i18n::LanguageScope language(request_language(request, info.query));
 
         auth::RequestContext context;
         context.ip = client_ip(request, info.peer);
@@ -1489,13 +1609,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
     http::response<http::string_body> csrf_failure(
         const http::request<http::string_body>& request, const std::string& back,
         unsigned version) {
-        std::string body =
-            "<div class=\"error\">表单已过期或来自其他站点，请返回后重新提交。 / "
-            "This form has expired or came from another site. Please go back and try again."
-            "</div>";
-        body += "<p><a href=\"" + html_escape(back.empty() ? "/" : back) + "\">返回 / Back</a></p>";
-        auto response = auth_page_response(simple_auth_page("请求被拒绝", body), version,
-                                           request_is_secure(request), false);
+        std::string body = "<div class=\"error\">" +
+                           html_escape(i18n::tr("csrf.error")) + "</div>";
+        body += "<p><a href=\"" + html_escape(back.empty() ? "/" : back) + "\">" +
+                html_escape(i18n::tr("common.back")) + "</a></p>";
+        auto response = auth_page_response(
+            simple_auth_page(i18n::tr("csrf.title"), body), version,
+            request_is_secure(request), false);
         response.result(http::status::forbidden);
         return response;
     }
@@ -1543,15 +1663,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const std::string csrf = csrf_token(request);
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
-        body += "<p>输入用户名或已验证的邮箱，我们会发送一次性重置链接。</p>";
-        body += "<p>Enter your username or verified e-mail address and we will send a one-time "
-                "reset link.</p>";
-        body += "<label for=\"identifier\">用户名或邮箱 / Username or e-mail</label>";
+        body += "<p>" + html_escape(i18n::tr("reset.forgot.hint")) + "</p>";
+        body += "<label for=\"identifier\">" +
+                html_escape(i18n::tr("reset.identifier_label")) + "</label>";
         body += "<input id=\"identifier\" name=\"identifier\" type=\"text\" required autofocus>";
-        body += "<button type=\"submit\">发送重置链接 / Send link</button>";
+        body += "<button type=\"submit\">" + html_escape(i18n::tr("reset.send_link")) +
+                "</button>";
         return auth_page_response(
-            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-            request_is_secure(request), true, csrf);
+            simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+            version, request_is_secure(request), true, csrf);
     }
 
     http::response<http::string_body> submit_forgot(
@@ -1570,20 +1690,19 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         switch (result.status) {
             case auth::PasswordResetRequestResult::Status::Ok:
                 css_class = "ok";
-                message = "如果该账号存在，重置邮件已经发送。请查收邮箱。 / "
-                          "If the account exists, a reset link has been sent.";
+                message = i18n::tr("reset.sent");
                 break;
             case auth::PasswordResetRequestResult::Status::RateLimited:
                 css_class = "error";
-                message = "请求过于频繁，请稍后再试。 / Too many requests, try again later.";
+                message = i18n::tr("reset.rate_limited");
                 break;
             case auth::PasswordResetRequestResult::Status::NotConfigured:
                 css_class = "error";
-                message = "本站未启用邮件重置。 / E-mail reset is not available on this site.";
+                message = i18n::tr("reset.not_configured");
                 break;
             case auth::PasswordResetRequestResult::Status::Internal:
                 css_class = "error";
-                message = "邮件发送失败，请稍后再试。 / Could not send the message, try again.";
+                message = i18n::tr("reset.send_failed");
                 break;
         }
 
@@ -1591,12 +1710,14 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
         body += "<div class=\"" + css_class + "\">" + html_escape(message) + "</div>";
-        body += "<label for=\"identifier\">用户名或邮箱 / Username or e-mail</label>";
+        body += "<label for=\"identifier\">" +
+                html_escape(i18n::tr("reset.identifier_label")) + "</label>";
         body += "<input id=\"identifier\" name=\"identifier\" type=\"text\">";
-        body += "<button type=\"submit\">再次发送 / Send again</button>";
+        body += "<button type=\"submit\">" + html_escape(i18n::tr("reset.send_again")) +
+                "</button>";
         return auth_page_response(
-            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-            request_is_secure(request), true, csrf);
+            simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+            version, request_is_secure(request), true, csrf);
     }
 
     http::response<http::string_body> show_reset(const config::Site& site, std::string_view query,
@@ -1606,25 +1727,29 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         const std::string csrf = csrf_token(request);
         if (token.empty()) {
             std::string body;
-            body += "<div class=\"error\">链接无效或已过期。 / This link is invalid or has "
-                    "expired.</div><p>请重新申请重置链接。 / Request a new link.</p>";
+            body += "<div class=\"error\">" +
+                    html_escape(i18n::tr("reset.invalid_link")) + "</div><p>" +
+                    html_escape(i18n::tr("reset.request_new")) + "</p>";
             return auth_page_response(
-                simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-                request_is_secure(request), false);
+                simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+                version, request_is_secure(request), false);
         }
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
         body += "<input type=\"hidden\" name=\"token\" value=\"" + html_escape(token) + "\">";
-        body += "<label for=\"password\">新密码 / New password</label>";
+        body += "<label for=\"password\">" + html_escape(i18n::tr("reset.new_password")) +
+                "</label>";
         body += "<input id=\"password\" name=\"password\" type=\"password\" "
                 "autocomplete=\"new-password\" required autofocus>";
-        body += "<label for=\"confirm\">确认密码 / Confirm password</label>";
+        body += "<label for=\"confirm\">" + html_escape(i18n::tr("reset.confirm_password")) +
+                "</label>";
         body += "<input id=\"confirm\" name=\"confirm\" type=\"password\" "
                 "autocomplete=\"new-password\" required>";
-        body += "<button type=\"submit\">更新密码 / Update password</button>";
+        body += "<button type=\"submit\">" + html_escape(i18n::tr("reset.update_password")) +
+                "</button>";
         return auth_page_response(
-            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-            request_is_secure(request), true, csrf);
+            simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+            version, request_is_secure(request), true, csrf);
     }
 
     http::response<http::string_body> submit_reset(
@@ -1644,7 +1769,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         bool success = false;
         if (password != confirm) {
             css_class = "error";
-            message = "两次输入的密码不一致。 / The passwords do not match.";
+            message = i18n::tr("reset.password_mismatch");
         } else {
             const auto result =
                 service_->reset_password(site, token, password, context, now_ms());
@@ -1652,18 +1777,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 case auth::PasswordResetResult::Status::Ok:
                     css_class = "ok";
                     success = true;
-                    message = "密码已更新，其他登录会话已失效。请返回站点重新登录。 / "
-                              "Password updated and other sessions were revoked. Please sign in "
-                              "again.";
+                    message = i18n::tr("reset.password_updated");
                     break;
                 case auth::PasswordResetResult::Status::TooShort:
                     css_class = "error";
-                    message = "密码太短。 / The password is too short.";
+                    message = i18n::tr("reset.too_short");
                     break;
                 case auth::PasswordResetResult::Status::InvalidToken:
                 case auth::PasswordResetResult::Status::Internal:
                     css_class = "error";
-                    message = "链接无效或已过期。 / This link is invalid or has expired.";
+                    message = i18n::tr("reset.invalid_link");
                     break;
             }
         }
@@ -1674,20 +1797,23 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             const std::string csrf = csrf_token(request);
             body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
             body += "<input type=\"hidden\" name=\"token\" value=\"" + html_escape(token) + "\">";
-            body += "<label for=\"password\">新密码 / New password</label>";
+            body += "<label for=\"password\">" + html_escape(i18n::tr("reset.new_password")) +
+                    "</label>";
             body += "<input id=\"password\" name=\"password\" type=\"password\" "
                     "autocomplete=\"new-password\">";
-            body += "<label for=\"confirm\">确认密码 / Confirm password</label>";
+            body += "<label for=\"confirm\">" +
+                    html_escape(i18n::tr("reset.confirm_password")) + "</label>";
             body += "<input id=\"confirm\" name=\"confirm\" type=\"password\" "
                     "autocomplete=\"new-password\">";
-            body += "<button type=\"submit\">更新密码 / Update password</button>";
+            body += "<button type=\"submit\">" +
+                    html_escape(i18n::tr("reset.update_password")) + "</button>";
             return auth_page_response(
-                simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-                request_is_secure(request), true, csrf);
+                simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+                version, request_is_secure(request), true, csrf);
         }
         return auth_page_response(
-            simple_auth_page("重置密码 - " + display_site_id(site), body), version,
-            request_is_secure(request), false);
+            simple_auth_page(i18n::trf("reset.page_title", display_site_id(site)), body),
+            version, request_is_secure(request), false);
     }
 
     http::response<http::string_body> submit_login(const config::Site& site,
@@ -1741,7 +1867,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 return response;
             }
             case auth::LoginStatus::RateLimited: {
-                auto response = login_error(site, rd, csrf, "尝试次数过多，请稍后再试",
+                auto response = login_error(site, rd, csrf,
+                                            i18n::tr("login.error.rate_limited"),
                                             http::status::too_many_requests, version, secure);
                 const std::int64_t seconds =
                     service_->login_retry_after(site, context.ip, username, now_ms());
@@ -1750,11 +1877,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 return response;
             }
             case auth::LoginStatus::Disabled:
-                return login_error(site, rd, csrf, "账号已被禁用",
+                return login_error(site, rd, csrf, i18n::tr("login.error.disabled"),
                                    http::status::forbidden, version, secure);
             case auth::LoginStatus::InvalidCredentials:
             case auth::LoginStatus::Internal:
-                return login_error(site, rd, csrf, "用户名或密码错误",
+                return login_error(site, rd, csrf, i18n::tr("login.error.invalid"),
                                    http::status::unauthorized, version, secure);
         }
         return make_response(http::status::internal_server_error, version, "internal error",
@@ -1765,19 +1892,19 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         using Status = auth::StepUpResult::Status;
         switch (status) {
             case Status::Invalid:
-                return "验证码不正确";
+                return i18n::tr("stepup.error.invalid");
             case Status::Replayed:
-                return "验证码已被使用，请等待下一个验证码";
+                return i18n::tr("stepup.error.replayed");
             case Status::RateLimited:
-                return "尝试次数过多，请稍后再试";
+                return i18n::tr("common.too_many_attempts");
             case Status::NotConfigured:
-                return "该站点未启用此验证方式";
+                return i18n::tr("stepup.error.not_configured");
             case Status::Ok:
             case Status::NoSession:
             case Status::Internal:
                 break;
         }
-        return "服务器内部错误";
+        return i18n::tr("stepup.error.internal");
     }
 
     // `db_user_id` is the users.id column ("u-alice"), which is what the
@@ -1987,56 +2114,56 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             const std::string confirm = form_field(form, "confirm_password").value_or("");
             const bool logout_others = form_field(form, "logout_others").has_value();
             if (new_password != confirm) {
-                state.error = "两次输入的新密码不一致";
+                state.error = i18n::tr("manage.error.password_mismatch");
             } else {
                 const auto result = service_->change_password(site, cookie, old_password,
                                                              new_password, logout_others,
                                                              base_context, now);
                 if (result.status == auth::PasswordChangeResult::Status::Ok) {
-                    state.notice = result.revoked_sessions == 0
-                                       ? "密码已更新。"
-                                       : "密码已更新，并退出了 " +
-                                             std::to_string(result.revoked_sessions) +
-                                             " 个其他设备。";
+                    state.notice =
+                        result.revoked_sessions == 0
+                            ? i18n::tr("manage.notice.password_updated")
+                            : i18n::trf("manage.notice.password_updated_revoked",
+                                        result.revoked_sessions);
                 } else if (result.status ==
                            auth::PasswordChangeResult::Status::InvalidOldPassword) {
-                    state.error = "原密码错误";
+                    state.error = i18n::tr("manage.error.old_password");
                 } else if (result.status == auth::PasswordChangeResult::Status::TooShort) {
-                    state.error = "新密码太短";
+                    state.error = i18n::tr("manage.error.new_password_too_short");
                 } else {
-                    state.error = "无法更新密码";
+                    state.error = i18n::tr("manage.error.update_password_failed");
                 }
             }
         } else if (action == "unbind_totp") {
             const auto result = service_->unbind_totp(site, cookie, password, base_context, now);
             if (result.status == auth::StepUpResult::Status::Ok) {
-                state.notice = "验证器已解绑。";
+                state.notice = i18n::tr("manage.notice.totp_unbound");
             } else {
                 state.error = result.status == auth::StepUpResult::Status::Invalid
-                                  ? "密码错误"
-                                  : "无法解绑验证器";
+                                  ? i18n::tr("manage.error.password_wrong")
+                                  : i18n::tr("manage.error.unbind_totp_failed");
             }
         } else if (action == "new_recovery") {
             const auto result =
                 service_->regenerate_recovery_codes(site, cookie, password, base_context, now);
             if (result.status == auth::RecoveryResult::Status::Ok) {
                 state.new_codes = result.codes;
-                state.notice = "已生成新的恢复码，旧的恢复码全部失效。";
+                state.notice = i18n::tr("manage.notice.recovery_regenerated");
             } else {
                 state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
-                                  ? "密码错误"
-                                  : "无法生成恢复码";
+                                  ? i18n::tr("manage.error.password_wrong")
+                                  : i18n::tr("manage.error.regenerate_recovery_failed");
             }
         } else if (action == "oauth_unlink") {
             const auto result = service_->remove_oauth_identity(
                 site, cookie, password, form_field(form, "identity_id").value_or(""),
                 base_context, now);
             if (result.status == auth::StepUpResult::Status::Ok) {
-                state.notice = "第三方账号已解绑。";
+                state.notice = i18n::tr("manage.notice.oauth_unlinked");
             } else if (result.status == auth::StepUpResult::Status::Invalid) {
-                state.error = "密码错误或该绑定不存在";
+                state.error = i18n::tr("manage.error.oauth_not_found");
             } else {
-                state.error = "无法解绑第三方账号";
+                state.error = i18n::tr("manage.error.unlink_oauth_failed");
             }
         } else if (action == "webauthn_begin_register") {
             const auto result = service_->begin_webauthn_registration(
@@ -2046,13 +2173,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.webauthn_register_json = result.options_json;
                 state.webauthn_state_cookie = result.state_cookie;
             } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
-                state.error = "密码错误";
+                state.error = i18n::tr("manage.error.password_wrong");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::StepUpRequired) {
-                state.error = "已绑定其他因子；请先完成一次现有因子的验证后再添加通行密钥";
+                state.error = i18n::tr("manage.error.step_up_required");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else {
-                state.error = "无法开始绑定通行密钥";
+                state.error = i18n::tr("manage.error.webauthn_begin_failed");
             }
         } else if (action == "webauthn_register") {
             const auto result = service_->finish_webauthn_registration(
@@ -2060,25 +2187,25 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 form_field(form, "credential").value_or(""), base_context, now);
             state.clear_webauthn_cookie = true;
             if (result.status == auth::StepUpResult::Status::Ok) {
-                state.notice = "通行密钥已绑定。";
+                state.notice = i18n::tr("manage.notice.webauthn_bound");
             } else if (result.status == auth::StepUpResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else {
-                state.error = "通行密钥绑定失败，请重试。";
+                state.error = i18n::tr("manage.error.webauthn_bind_failed");
             }
         } else if (action == "webauthn_remove") {
             const auto result = service_->remove_webauthn_credential(
                 site, cookie, password, form_field(form, "credential_id").value_or(""),
                 base_context, now);
             if (result.status == auth::StepUpResult::Status::Ok) {
-                state.notice = "通行密钥已移除。";
+                state.notice = i18n::tr("manage.notice.webauthn_removed");
             } else if (result.status == auth::StepUpResult::Status::Invalid) {
-                state.error = "密码错误或通行密钥不存在";
+                state.error = i18n::tr("manage.error.webauthn_not_found");
             } else {
-                state.error = "无法移除通行密钥";
+                state.error = i18n::tr("manage.error.webauthn_remove_failed");
             }
         } else {
-            state.error = "未知操作";
+            state.error = i18n::tr("manage.error.unknown_action");
         }
 
         // Re-check the page threshold: unbinding a factor can lower the score.
@@ -2192,7 +2319,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 add_ticket_cookie(site, cookie, response, secure);
                 return response;
             } else {
-                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+                state.notice = i18n::tr("mfa.notice.step_up_higher");
             }
         } else if (action == "recovery") {
             const auto result = service_->step_up_recovery(site, cookie, code, base_context, now);
@@ -2203,30 +2330,30 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 add_ticket_cookie(site, cookie, response, secure);
                 return response;
             } else {
-                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+                state.notice = i18n::tr("mfa.notice.step_up_higher");
             }
         } else if (action == "email_otp_send") {
             const auto result = service_->send_email_otp(site, cookie, base_context, now);
             switch (result.status) {
                 case auth::EmailOtpSendResult::Status::Ok:
-                    state.notice = "验证码已发送到 " + state.email_masked + "。";
+                    state.notice = i18n::trf("mfa.notice.email_sent", state.email_masked);
                     break;
                 case auth::EmailOtpSendResult::Status::Cooldown:
-                    state.error = "刚刚已经发送过验证码，请检查邮箱或稍后再试。";
+                    state.error = i18n::tr("mfa.error.email_cooldown");
                     break;
                 case auth::EmailOtpSendResult::Status::RateLimited:
-                    state.error = "发送次数过多，请稍后再试。";
+                    state.error = i18n::tr("mfa.error.email_rate_limited");
                     break;
                 case auth::EmailOtpSendResult::Status::NoEmail:
-                    state.error = "该账号还没有绑定邮箱，请联系管理员。";
+                    state.error = i18n::tr("mfa.email.no_mailbox");
                     break;
                 case auth::EmailOtpSendResult::Status::NotConfigured:
-                    state.error = "该站点未启用邮件验证码。";
+                    state.error = i18n::tr("mfa.error.email_not_configured");
                     break;
                 case auth::EmailOtpSendResult::Status::NoSession:
                     return redirect_response("/auth/login?rd=" + url_encode(rd), version);
                 case auth::EmailOtpSendResult::Status::Internal:
-                    state.error = "验证码发送失败，请联系管理员。";
+                    state.error = i18n::tr("mfa.error.email_send_failed");
                     break;
             }
         } else if (action == "email_otp") {
@@ -2238,7 +2365,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 add_ticket_cookie(site, cookie, response, secure);
                 return response;
             } else {
-                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+                state.notice = i18n::tr("mfa.notice.step_up_higher");
             }
         } else if (action == "enroll_totp") {
             const auto result =
@@ -2248,12 +2375,12 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.pending_uri = result.enrollment.uri;
             } else {
                 state.error = result.status == auth::EnrollResult::Status::InvalidPassword
-                                  ? "密码错误"
+                                  ? i18n::tr("manage.error.password_wrong")
                               : result.status == auth::EnrollResult::Status::StepUpRequired
-                                  ? "已绑定验证器；请先完成一次现有验证器的验证后再重新绑定"
+                                  ? i18n::tr("mfa.error.totp_rebind_step_up")
                               : result.status == auth::EnrollResult::Status::RateLimited
-                                  ? "尝试次数过多，请稍后再试"
-                                  : "无法开始绑定";
+                                  ? i18n::tr("common.too_many_attempts")
+                                  : i18n::tr("mfa.error.enroll_begin_failed");
             }
         } else if (action == "confirm_totp") {
             const auto result = service_->confirm_totp_enrollment(site, cookie, code,
@@ -2267,7 +2394,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                     add_ticket_cookie(site, cookie, response, secure);
                     return response;
                 }
-                state.notice = "验证器绑定成功。";
+                state.notice = i18n::tr("mfa.notice.totp_bound");
             }
         } else if (action == "new_recovery") {
             const auto result =
@@ -2275,13 +2402,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
             if (result.status == auth::RecoveryResult::Status::Ok) {
                 state.new_codes = result.codes;
                 state.recovery_left = result.codes.size();
-                state.notice = "已生成新的恢复码，旧的恢复码全部失效。";
+                state.notice = i18n::tr("manage.notice.recovery_regenerated");
             } else {
                 state.error = result.status == auth::RecoveryResult::Status::InvalidPassword
-                                  ? "密码错误"
+                                  ? i18n::tr("manage.error.password_wrong")
                               : result.status == auth::RecoveryResult::Status::RateLimited
-                                  ? "尝试次数过多，请稍后再试"
-                                  : "无法生成恢复码";
+                                  ? i18n::tr("common.too_many_attempts")
+                                  : i18n::tr("manage.error.regenerate_recovery_failed");
             }
         } else if (action == "webauthn_begin_register") {
             const auto result = service_->begin_webauthn_registration(
@@ -2291,15 +2418,15 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.webauthn_register_json = result.options_json;
                 state.webauthn_state_cookie = result.state_cookie;
             } else if (result.status == auth::WebAuthnOptionsResult::Status::InvalidPassword) {
-                state.error = "密码错误";
+                state.error = i18n::tr("manage.error.password_wrong");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::StepUpRequired) {
-                state.error = "已绑定其他因子；请先完成一次现有因子的验证后再添加通行密钥";
+                state.error = i18n::tr("manage.error.step_up_required");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::NoSession) {
                 return redirect_response("/auth/login?rd=" + url_encode(rd), version);
             } else {
-                state.error = "无法开始绑定通行密钥";
+                state.error = i18n::tr("manage.error.webauthn_begin_failed");
             }
         } else if (action == "webauthn_register") {
             const auto result = service_->finish_webauthn_registration(
@@ -2313,13 +2440,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                     add_ticket_cookie(site, cookie, response, secure);
                     return response;
                 }
-                state.notice = "通行密钥已绑定。";
+                state.notice = i18n::tr("manage.notice.webauthn_bound");
             } else if (result.status == auth::StepUpResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else if (result.status == auth::StepUpResult::Status::NoSession) {
                 return redirect_response("/auth/login?rd=" + url_encode(rd), version);
             } else {
-                state.error = "通行密钥绑定失败，请重试。";
+                state.error = i18n::tr("manage.error.webauthn_bind_failed");
             }
         } else if (action == "webauthn_begin_assert") {
             const auto result =
@@ -2329,11 +2456,11 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                 state.webauthn_state_cookie = result.state_cookie;
             } else if (result.status ==
                        auth::WebAuthnOptionsResult::Status::NoCredentials) {
-                state.error = "该域名下还没有绑定通行密钥，请先绑定。";
+                state.error = i18n::tr("mfa.error.webauthn_no_credentials");
             } else if (result.status == auth::WebAuthnOptionsResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else {
-                state.error = "无法开始通行密钥验证";
+                state.error = i18n::tr("mfa.error.webauthn_begin_assert_failed");
             }
         } else if (action == "webauthn_assert") {
             const auto result = service_->finish_webauthn_assertion(
@@ -2347,16 +2474,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
                     add_ticket_cookie(site, cookie, response, secure);
                     return response;
                 }
-                state.notice = "验证通过，但目标路径还需要更高的验证等级。";
+                state.notice = i18n::tr("mfa.notice.step_up_higher");
             } else if (result.status == auth::StepUpResult::Status::RateLimited) {
-                state.error = "尝试次数过多，请稍后再试";
+                state.error = i18n::tr("common.too_many_attempts");
             } else if (result.status == auth::StepUpResult::Status::NoSession) {
                 return redirect_response("/auth/login?rd=" + url_encode(rd), version);
             } else {
-                state.error = "通行密钥验证失败，请重试。";
+                state.error = i18n::tr("mfa.error.webauthn_assert_failed");
             }
         } else {
-            state.error = "未知操作";
+            state.error = i18n::tr("manage.error.unknown_action");
         }
 
         if (action == "totp" || action == "recovery" || action == "webauthn_register" ||
@@ -2584,16 +2711,16 @@ class HttpSession : public std::enable_shared_from_this<HttpSession<Socket>> {
         std::string body;
         body += "<input type=\"hidden\" name=\"csrf\" value=\"" + html_escape(csrf) + "\">";
         body += "<input type=\"hidden\" name=\"rd\" value=\"" + html_escape(rd) + "\">";
-        body += "<p>确定要退出登录吗？ / Sign out of " +
-                html_escape(site != nullptr ? display_site_id(*site) : std::string("this site")) +
-                "?</p>";
+        const std::string site_name =
+            site != nullptr ? display_site_id(*site) : std::string("this site");
+        body += "<p>" + html_escape(i18n::trf("logout.confirm", site_name)) + "</p>";
         if (site != nullptr && site->enforcement == config::Enforcement::Ticket) {
-            body += "<p class=\"hint\">票据模式：退出只会清除本浏览器的 Cookie，其他设备上的票据"
-                    "在有效期内仍然可用。 / Ticket mode: signing out only clears this browser; "
-                    "tickets on other devices stay valid until they expire.</p>";
+            body += "<p class=\"hint\">" +
+                    html_escape(i18n::tr("logout.ticket_hint")) + "</p>";
         }
-        body += "<button type=\"submit\">退出登录 / Sign out</button>";
-        std::string page = simple_auth_page("退出登录", body);
+        body += "<button type=\"submit\">" + html_escape(i18n::tr("common.logout")) +
+                "</button>";
+        std::string page = simple_auth_page(i18n::tr("logout.page_title"), body);
         // The confirmation page is a form that posts back to the same path.
         // Re-set the cookie: a session cookie can outlive the CSRF cookie, and
         // without a matching cookie the POST would be rejected.
